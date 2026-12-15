@@ -18,6 +18,10 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Local config (.env from the template, as make setup does)
+      shell: bash
+      run: cp .env.example .env
+
     - name: Rust toolchain (rust-toolchain.toml)
       shell: bash
       run: rustup show active-toolchain || rustup toolchain install

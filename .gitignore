@@ -1,8 +1,9 @@
 # --- Environment & secrets -------------------------------------------------
-# `.env` is committed (safe local-dev defaults only). Anything personal or
-# secret goes in a *.local file, which is never committed.
-.env.local
-.env.*.local
+# No .env file is ever committed. Only the *.example templates are.
+.env
+.env.*
+!.env.example
+!.env.local.example
 sftp-config.json
 
 # Personal data (real characters, exports, PDFs). See docs/DECISIONS.md D13.

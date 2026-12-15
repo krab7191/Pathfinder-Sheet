@@ -116,7 +116,7 @@ browsers="${PLAYWRIGHT_BROWSERS_PATH:-$([[ "$os" == Darwin ]] && echo "$HOME/Lib
 if compgen -G "$browsers/chromium*" >/dev/null; then ok "Playwright Chromium"; else fail "Playwright Chromium missing" "make setup   (or: pnpm --dir web exec playwright install chromium)"; fi
 
 section "Configuration"
-if [[ -f .env ]]; then ok ".env (committed defaults)"; else fail ".env missing" "It's committed to the repo. Restore it from git."; fi
+if [[ -f .env ]]; then ok ".env (local, gitignored)"; else fail ".env missing" "make setup   (copies .env.example to .env)"; fi
 if [[ -f .env.local ]]; then ok ".env.local (your overrides)"; else warn ".env.local missing" "Optional. make setup creates it from .env.local.example."; fi
 if [[ -f .git/hooks/pre-commit ]] && grep -q lefthook .git/hooks/pre-commit 2>/dev/null; then
 	ok "git hooks installed"

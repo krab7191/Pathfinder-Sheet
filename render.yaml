@@ -17,6 +17,11 @@ services:
         value: "true"
       - key: RUST_LOG
         value: info,tower_http=warn
+      # Real visitor address for login rate limiting. Cloudflare (in front of
+      # Render) sets it and refuses requests that try to supply it, so it
+      # can't be forged. Evidence in docs/DECISIONS.md D22.
+      - key: CLIENT_IP_HEADER
+        value: cf-connecting-ip
       # Secrets: Render asks for these when the Blueprint is created.
       - key: DATABASE_URL # Neon *direct* (not pooled) connection string, sslmode=require
         sync: false
