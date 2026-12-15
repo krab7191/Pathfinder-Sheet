@@ -25,6 +25,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await
         .map_err(|e| format!("could not listen on {addr} ({e}). Is another server already running? See `make doctor`."))?;
     tracing::info!("listening on http://{addr}");
+    // Peer addresses feed login rate limiting (see ratelimit.rs).
+    let app = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await?;

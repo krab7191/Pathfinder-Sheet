@@ -12,3 +12,5 @@ pnpm-lock.yaml
 
 # Static assets are served as-is
 /static/
+reports
+.stryker-tmp

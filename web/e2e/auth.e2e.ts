@@ -104,3 +104,28 @@ test.describe('api', () => {
 		expect(await res.text()).toBe('ok');
 	});
 });
+
+test.describe('hardening', () => {
+	test('pages are served with a strict security policy', async ({ signedIn }) => {
+		const res = await signedIn.request.get('/');
+		const headers = res.headers();
+		expect(headers['content-security-policy']).toContain("script-src 'self' 'sha256-");
+		expect(headers['content-security-policy']).toContain("frame-ancestors 'none'");
+		expect(headers['x-content-type-options']).toBe('nosniff');
+		expect(headers['cache-control']).toBe('no-store');
+		// The app really runs under that policy (the fixture fails on violations).
+		await signedIn.reload();
+		await expect(signedIn.getByText(`Signed in as ${E2E_USER}`)).toBeVisible();
+	});
+
+	test('repeated wrong passwords are slowed down, politely', async ({ page }) => {
+		await page.goto('/login');
+		const user = `limit-${test.info().project.name}`;
+		for (let i = 0; i < 5; i++) await signIn(page, user, 'wrong-password');
+		await signIn(page, user, 'wrong-password');
+		const alert = page.getByRole('alert');
+		await expect(alert).toContainText('Too many sign-in attempts');
+		await expect(page.getByLabel('Username')).toHaveValue(user);
+		await expectAccessible(page);
+	});
+});

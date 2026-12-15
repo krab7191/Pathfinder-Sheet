@@ -215,6 +215,91 @@ no card**, for a personal app used a few times a month.
 - With Shuttle gone, D10's reason for staying on sqlx 0.8 no longer applies.
   Upgrading to sqlx 0.9 (Rust 1.94+, which we now have) is an optional follow-up.
 
+## D21 — Security headers (2026-12-15)
+
+Every response, including errors and redirects, carries a strict policy
+(`backend/src/security.rs`):
+
+- **CSP** `script-src 'self' 'sha256-…'`: no inline scripts except SvelteKit's
+  bootstrap, allowed by its exact hash, read from the built `index.html` when
+  the server starts. So a framework upgrade that changes that script still works
+  without config edits. No `unsafe-eval`, `object-src 'none'`, `base-uri 'none'`,
+  `form-action 'self'`, `frame-ancestors 'none'`. Inline *styles* stay allowed
+  (Svelte uses them; style injection is low risk).
+- `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, COOP and CORP
+  `same-origin`, a Permissions-Policy that turns off camera, mic, location,
+  payment and USB.
+- **`Referrer-Policy: same-origin`, not `no-referrer`.** With `no-referrer`,
+  Chrome sends `Origin: null` on form posts, and our CSRF check (D11) refused
+  every login. The e2e suite caught this before it shipped.
+- HSTS and `upgrade-insecure-requests` only when `COOKIE_SECURE` is on (https).
+- `Cache-Control: no-store` on everything except content-hashed `/_app/immutable/`
+  assets (`private, immutable`): private pages are never cached by anything.
+- Every e2e test fails on any CSP violation or uncaught page error, so a
+  framework change that breaks the policy can't pass CI.
+
+## D22 — Login rate limiting (2026-12-15)
+
+Failed sign-ins are counted in 15-minute windows under three keys
+(`backend/src/ratelimit.rs`): client IP + username (5), client IP (20) and
+username (50). Over the limit, the form says "Too many sign-in attempts. Please
+wait N minutes" (HTTP 429 + `Retry-After`) and keeps the username.
+
+- Checked **before** argon2, so a flood costs almost nothing.
+- The per-user limit is loose on purpose: a strict one would let anyone lock
+  the real owner out. A different IP can still sign in to a busy account.
+- A correct password clears that IP's count for that account.
+- In memory (fine for one instance; restarts reset it). Memory is bounded.
+- Client IP is the TCP peer unless `CLIENT_IP_HEADER` names a header the hosting
+  proxy sets; for lists like `X-Forwarded-For` the **last** entry is used (the
+  first can be forged). Set it at deploy time (OPS-1), after checking what Render
+  actually sends.
+
+## D23 — Mutation testing, local only (2026-12-15)
+
+cargo-mutants (Rust) and Stryker (TypeScript and Svelte) via `make mutants`.
+Never in CI or hooks: it reruns the suite once per mutant. Run it every week or
+two, and before big releases. Baseline on 2026-12-15: web 100% (39 killed, 2
+timeouts); Rust: see RTM DEV-12. Findings so far: the error classes' `name`
+was untested; the "two limits trip at once" path in the rate limiter was
+untested. Both now have tests.
+
+Vitest's browser test server now takes any free port (`test.api.port: 0`), so
+parallel runs don't collide on its fixed default.
+
+## D24 — Roles, the admin page, and the account-security model (2026-12-15)
+
+**Roles.** Two, and only two: `user` and `admin` (a Postgres enum). Admins manage
+*accounts*; they get no access to anyone's characters, theirs only. Ownership,
+not roles, is what keeps users apart (SEC-12): every character query will be
+scoped to the signed-in user inside the SQL, and someone else's character will
+be an ordinary 404.
+
+**Admin page (`/admin`).** Add a user → the server generates a password like
+`k7xq-m2pd-9wzr-c4tn` (16 symbols from 31 unambiguous ones, ~79 bits), returns it
+once, and never stores or logs it. The admin hands it over. Also: reset password,
+disable/enable, make admin/user, remove.
+- Disable ends their sessions at once and blocks sign-in (looks like a wrong
+  password); data kept. Remove deletes the account and everything it owns.
+- Reset and disable end all the user's sessions (AUTH-22).
+- An admin can't reset, disable, demote or remove themselves, so there's always
+  at least one admin and no lock-out by accident.
+- Non-admins get the *same* 404 as any unknown API path: they can't tell the
+  admin API exists. The page also says "This page is for admins."
+- The bootstrap user is an admin; on existing installs, migration 0002 makes the
+  first account an admin.
+
+**Account security, agreed with the owner (to build next, AUTH-19..21):**
+- **Passkeys** (WebAuthn): sign in without a password.
+- **Two-factor codes** from any authenticator app (TOTP, RFC 6238), with one-time
+  recovery codes.
+- **No SMS or email**: both need a paid third-party service.
+- **Self-service password recovery only for people with 2FA**, and it needs a
+  **passkey or a one-time recovery code**, *not* just the authenticator code. If an
+  authenticator code alone could reset the password, someone holding the phone
+  could reset it and then pass the second factor with that same phone, so it
+  would be one factor, not two. Everyone else asks an admin for a reset.
+
 ## Workflow
 - Small, reviewable steps. Claude never runs git; the user commits.
 - Requirements, status and issues are tracked in [RTM.md](RTM.md). Every PR updates it.

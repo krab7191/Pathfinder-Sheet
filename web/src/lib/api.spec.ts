@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError, NotSignedInError, fetchMe, getJson, loginUrl } from './api';
+import { ApiError, NotSignedInError, adminApi, fetchMe, getJson, loginUrl } from './api';
 
 const json = (status: number, body: unknown) =>
 	new Response(JSON.stringify(body), {
@@ -17,6 +17,7 @@ describe('getJson', () => {
 		const fetchFn = vi.fn(answering(() => json(200, { username: 'karsten' })));
 		await expect(fetchMe(fetchFn)).resolves.toEqual({ username: 'karsten' });
 		expect(fetchFn).toHaveBeenCalledWith('/api/v1/me', {
+			method: 'GET',
 			headers: { accept: 'application/json' },
 			credentials: 'same-origin'
 		});
@@ -25,13 +26,14 @@ describe('getJson', () => {
 	it('turns 401 into NotSignedInError', async () => {
 		const err = await failure(answering(() => json(401, { error: 'Not signed in.' })));
 		expect(err).toBeInstanceOf(NotSignedInError);
-		expect((err as Error).message).toBe('Not signed in.');
+		// The name is what shows up in logs and error reports.
+		expect(err).toMatchObject({ name: 'NotSignedInError', message: 'Not signed in.' });
 	});
 
 	it("uses the server's error message when there is one", async () => {
 		const err = await failure(answering(() => json(503, { error: 'DB down, retry.' })));
 		expect(err).toBeInstanceOf(ApiError);
-		expect(err).toMatchObject({ message: 'DB down, retry.', status: 503 });
+		expect(err).toMatchObject({ name: 'ApiError', message: 'DB down, retry.', status: 503 });
 	});
 
 	it('falls back to a generic message for non-JSON errors', async () => {
@@ -73,5 +75,61 @@ describe('loginUrl', () => {
 		expect(loginUrl({ pathname: '/sheet/5', search: '?tab=spells' })).toBe(
 			'/login?next=%2Fsheet%2F5%3Ftab%3Dspells'
 		);
+	});
+});
+
+describe('adminApi', () => {
+	const account = {
+		id: 7,
+		username: 'tester',
+		role: 'user',
+		disabled: false,
+		created_at: '2026-12-15T10:00:00Z',
+		sessions: 0
+	};
+
+	it('sends each call to the right endpoint with a JSON body', async () => {
+		const fetchFn = vi.fn<typeof fetch>(answering(() => json(200, account)));
+		const api = adminApi(fetchFn);
+		await api.list();
+		await api.create('tester', 'admin');
+		await api.resetPassword(7);
+		await api.setEnabled(7, false);
+		await api.setRole(7, 'user');
+		const sent = fetchFn.mock.calls.map(([path, init]) => [path, init?.method, init?.body]);
+		expect(sent).toEqual([
+			['/api/v1/admin/users', 'GET', undefined],
+			['/api/v1/admin/users', 'POST', '{"username":"tester","role":"admin"}'],
+			['/api/v1/admin/users/7/password', 'POST', undefined],
+			['/api/v1/admin/users/7/access', 'PUT', '{"enabled":false}'],
+			['/api/v1/admin/users/7/role', 'PUT', '{"role":"user"}']
+		]);
+		// JSON bodies are labelled as JSON (the server insists), and only they are.
+		expect(fetchFn.mock.calls[1][1]?.headers).toEqual({
+			accept: 'application/json',
+			'content-type': 'application/json'
+		});
+		expect(fetchFn.mock.calls[2][1]?.headers).toEqual({ accept: 'application/json' });
+	});
+
+	it('returns parsed results, and nothing for 204', async () => {
+		await expect(adminApi(answering(() => json(200, [account]))).list()).resolves.toEqual([
+			account
+		]);
+		const fetchFn = vi.fn<typeof fetch>(answering(() => new Response(null, { status: 204 })));
+		await expect(adminApi(fetchFn).remove(7)).resolves.toBeUndefined();
+		expect(fetchFn).toHaveBeenCalledWith('/api/v1/admin/users/7', {
+			method: 'DELETE',
+			headers: { accept: 'application/json' },
+			credentials: 'same-origin'
+		});
+	});
+
+	it("passes the server's explanation through", async () => {
+		const api = adminApi(answering(() => json(409, { error: 'That username is already taken.' })));
+		await expect(api.create('kai', 'user')).rejects.toMatchObject({
+			message: 'That username is already taken.',
+			status: 409
+		});
 	});
 });

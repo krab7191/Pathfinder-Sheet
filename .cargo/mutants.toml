@@ -1,0 +1,13 @@
+# cargo-mutants configuration (docs/RTM.md DEV-12). Run with `make mutants-rust`.
+# Local only: it rebuilds and reruns the whole test suite once per mutant.
+
+# The launcher is deliberately thin and untested (DECISIONS.md D12).
+exclude_globs = ["backend/src/main.rs"]
+
+# Integration tests need Postgres; see the Makefile target for DATABASE_URL.
+test_tool = "cargo"
+additional_cargo_test_args = ["--locked"]
+
+# Mutants that make a test hang (an infinite loop, say) are killed after this.
+timeout_multiplier = 3.0
+minimum_test_timeout = 60

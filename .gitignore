@@ -47,3 +47,9 @@ legacy/node_modules/
 legacy/app/bower_components/
 legacy/.tmp/
 legacy/.sass-cache/
+
+# Mutation testing reports (make mutants)
+/mutants.out/
+/mutants.out.old/
+/web/reports/
+/web/.stryker-tmp/

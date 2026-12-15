@@ -1,17 +1,17 @@
 import { page } from 'vitest/browser';
 import { describe, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
-import { ApiError, NotSignedInError } from '#lib/api.js';
+import { ApiError, NotSignedInError, type Me } from '#lib/api.js';
 import Account from './Account.svelte';
 
 describe('Account.svelte', () => {
 	it('shows a loading state, then the user and a sign-out form', async () => {
-		let resolve!: (v: { username: string }) => void;
-		const load = () => new Promise<{ username: string }>((r) => (resolve = r));
+		let resolve!: (v: Me) => void;
+		const load = () => new Promise<Me>((r) => (resolve = r));
 		await render(Account, { load, onSignedOut: vi.fn() });
 
 		await expect.element(page.getByText('Loading…')).toBeInTheDocument();
-		resolve({ username: 'karsten' });
+		resolve({ username: 'karsten', role: 'user' });
 
 		await expect.element(page.getByText('karsten')).toBeInTheDocument();
 		const button = page.getByRole('button', { name: 'Sign out' });
@@ -19,6 +19,23 @@ describe('Account.svelte', () => {
 		const form = button.element().closest('form');
 		expect(form?.getAttribute('method')).toBe('post');
 		expect(form?.getAttribute('action')).toBe('/logout');
+	});
+
+	it('links admins to the user management page, and only admins', async () => {
+		const screen = await render(Account, {
+			load: () => Promise.resolve<Me>({ username: 'boss', role: 'admin' }),
+			onSignedOut: vi.fn()
+		});
+		const link = page.getByRole('link', { name: 'Manage users' });
+		await expect.element(link).toHaveAttribute('href', '/admin');
+		await screen.unmount();
+
+		await render(Account, {
+			load: () => Promise.resolve<Me>({ username: 'kai', role: 'user' }),
+			onSignedOut: vi.fn()
+		});
+		await expect.element(page.getByText('kai')).toBeInTheDocument();
+		await expect.element(page.getByRole('link', { name: 'Manage users' })).not.toBeInTheDocument();
 	});
 
 	it('hands off to onSignedOut when there is no session', async () => {
@@ -31,7 +48,7 @@ describe('Account.svelte', () => {
 		const load = vi
 			.fn()
 			.mockRejectedValueOnce(new ApiError('The database is unavailable.', 503))
-			.mockResolvedValueOnce({ username: 'karsten' });
+			.mockResolvedValueOnce({ username: 'karsten', role: 'user' });
 		await render(Account, { load, onSignedOut: vi.fn() });
 
 		await expect.element(page.getByRole('alert')).toHaveTextContent('The database is unavailable.');

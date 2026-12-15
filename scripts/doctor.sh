@@ -108,7 +108,7 @@ else
 fi
 
 section "Project tools (installed by make setup)"
-for tool in cargo-llvm-cov cargo-deny watchexec; do
+for tool in cargo-llvm-cov cargo-deny watchexec cargo-mutants; do
 	if have "$tool"; then ok "$tool"; else fail "$tool missing" "make setup"; fi
 done
 if [[ -d node_modules && -d web/node_modules ]]; then ok "JavaScript dependencies installed"; else fail "JavaScript dependencies missing" "make setup   (or: pnpm install)"; fi

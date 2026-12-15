@@ -40,6 +40,13 @@ mod tests {
     }
 
     #[test]
+    fn length_boundary_is_exact() {
+        // Characters, not bytes: 12 accented letters are 24 bytes but 12 chars.
+        assert!(hash_password_cmd("ééééééééééé\n".as_bytes()).is_err()); // 11
+        assert!(hash_password_cmd("éééééééééééé\n".as_bytes()).is_ok()); // 12
+    }
+
+    #[test]
     fn rejects_short() {
         assert_eq!(
             hash_password_cmd("short\n".as_bytes()),

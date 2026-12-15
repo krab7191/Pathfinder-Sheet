@@ -56,6 +56,45 @@ pub fn normalize_username(raw: &str) -> String {
     raw.trim().to_lowercase()
 }
 
+/// Usernames are 3–32 characters of `a-z 0-9 . _ -` after normalizing.
+pub fn validate_username(normalized: &str) -> Result<(), &'static str> {
+    let len = normalized.chars().count();
+    if !(3..=32).contains(&len) {
+        return Err("Usernames are 3 to 32 characters long.");
+    }
+    if !normalized
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'))
+    {
+        return Err("Usernames can only use letters, digits, '.', '_' and '-'.");
+    }
+    Ok(())
+}
+
+/// No 0/o or 1/l/i, so it's easy to read and type from a message.
+const PASSWORD_SYMBOLS: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
+
+/// A generated password like `k7xq-m2pd-9wzr-c4tn`: 16 random symbols from 31
+/// (about 79 bits), in groups of four.
+pub fn generate_password() -> String {
+    let n = PASSWORD_SYMBOLS.len() as u8;
+    // Bytes at or above the largest multiple of n would bias the result: skip them.
+    let limit = u8::MAX - (u8::MAX % n);
+    let mut symbols = Vec::with_capacity(16);
+    let mut byte = [0u8; 1];
+    while symbols.len() < 16 {
+        OsRng.fill_bytes(&mut byte);
+        if byte[0] < limit {
+            symbols.push(PASSWORD_SYMBOLS[usize::from(byte[0] % n)]);
+        }
+    }
+    symbols
+        .chunks(4)
+        .map(|group| std::str::from_utf8(group).expect("ASCII symbols"))
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
 /// Accept only same-site relative paths as a post-login redirect target.
 pub fn safe_next(next: Option<&str>) -> &str {
     match next {
@@ -67,6 +106,73 @@ pub fn safe_next(next: Option<&str>) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{Duration, Instant};
+
+    fn timed(f: impl Fn()) -> Duration {
+        // Best of three, so a busy machine doesn't make it flaky.
+        (0..3)
+            .map(|_| {
+                let start = Instant::now();
+                f();
+                start.elapsed()
+            })
+            .min()
+            .unwrap()
+    }
+
+    #[test]
+    fn generated_passwords_are_readable_and_random() {
+        let p = generate_password();
+        assert_eq!(p.len(), 19, "{p}");
+        let groups: Vec<&str> = p.split('-').collect();
+        assert_eq!(groups.len(), 4);
+        for g in groups {
+            assert_eq!(g.len(), 4);
+            assert!(g.bytes().all(|c| PASSWORD_SYMBOLS.contains(&c)), "{p}");
+        }
+        assert!(p.chars().count() >= crate::cli::MIN_PASSWORD_LEN);
+        let many: std::collections::HashSet<String> =
+            (0..200).map(|_| generate_password()).collect();
+        assert_eq!(many.len(), 200);
+        // Every symbol turns up: none are unreachable.
+        let seen: std::collections::HashSet<char> = many.iter().flat_map(|p| p.chars()).collect();
+        assert_eq!(seen.len(), PASSWORD_SYMBOLS.len() + 1); // + '-'
+    }
+
+    #[test]
+    fn username_rules() {
+        assert_eq!(validate_username("kai"), Ok(()));
+        assert_eq!(validate_username("a.b_c-9"), Ok(()));
+        assert_eq!(validate_username(&"x".repeat(32)), Ok(()));
+        assert!(validate_username("ab").is_err());
+        assert!(validate_username(&"x".repeat(33)).is_err());
+        assert!(
+            validate_username("has space")
+                .unwrap_err()
+                .contains("letters")
+        );
+        assert!(validate_username("ümlaut").is_err());
+        assert!(
+            validate_username("UPPER").is_err(),
+            "callers normalize first"
+        );
+    }
+
+    #[test]
+    fn unknown_users_cost_as_much_as_real_ones() {
+        // If burn_verify stopped doing real work, response timing would reveal
+        // which usernames exist. Generous ratio: we only catch "nearly free".
+        let real = hash_password("a real password");
+        burn_verify("warm up the lazy dummy hash");
+        let real_check = timed(|| {
+            verify_password("a guess", &real);
+        });
+        let dummy_check = timed(|| burn_verify("a guess"));
+        assert!(
+            dummy_check * 3 >= real_check,
+            "dummy {dummy_check:?} vs real {real_check:?}"
+        );
+    }
 
     #[test]
     fn hash_then_verify() {

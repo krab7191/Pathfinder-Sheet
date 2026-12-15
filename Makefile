@@ -22,6 +22,7 @@ ARGS ?=
 	db-up db-test-up db-psql db-logs db-reset \
 	test test-rust test-web coverage coverage-rust coverage-web e2e \
 	lint fmt fmt-check clippy web-lint web-check audit check ci \
+	mutants mutants-rust mutants-web \
 	hash-password down clean distclean
 
 ##@ Getting started
@@ -133,6 +134,20 @@ check: lint coverage e2e audit ## Everything CI runs. Do this before pushing.
 
 ci: check
 
+##@ Mutation testing (local only, slow: run every week or two, never in CI)
+
+MUTANTS_JOBS ?= 2
+
+mutants: mutants-rust mutants-web ## Both halves. Survivors = bugs your tests would miss
+
+mutants-rust: db-test-up ## Rust (cargo-mutants) -> mutants.out/. FILE=backend/src/x.rs to focus
+	@command -v cargo-mutants >/dev/null || { echo "cargo-mutants missing: run 'make setup'"; exit 1; }
+	@$(WITH_ENV) bash -c 'DATABASE_URL="$$TEST_DATABASE_URL" $(CARGO) mutants \
+		--jobs $(MUTANTS_JOBS) $(if $(FILE),--file $(FILE)) $(ARGS)'
+
+mutants-web: ## TypeScript (Stryker) -> web/reports/mutation/index.html
+	@pnpm --dir web exec stryker run $(ARGS)
+
 ##@ Utilities
 
 hash-password: ## Hash a password for CHARSHEET_BOOTSTRAP_PASSWORD_HASH (prompts, no echo)
@@ -146,7 +161,8 @@ down: ## Stop this project's containers (data is kept)
 
 clean: ## Remove build outputs and test reports
 	@$(CARGO) clean
-	@rm -rf web/build web/.svelte-kit web/coverage web/test-results web/playwright-report web/blob-report lcov.info
+	@rm -rf web/build web/.svelte-kit web/coverage web/test-results web/playwright-report web/blob-report lcov.info \
+		mutants.out mutants.out.old web/reports web/.stryker-tmp
 
 distclean: ## clean + delete containers, volumes and node_modules (asks first; FORCE=1 skips)
 	@if [[ -z "$(FORCE)" ]]; then \

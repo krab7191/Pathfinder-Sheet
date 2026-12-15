@@ -1,121 +1,15 @@
 //! HTTP-level tests against a real Postgres. Each `#[sqlx::test]` gets a fresh database.
 //! Needs DATABASE_URL (see compose.yaml).
 
-use axum::Router;
+mod common;
+
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use axum::response::Response;
 use charsheet_server::config::BootstrapUser;
-use charsheet_server::{AppState, Config, Store, auth, build_router, prepare};
-use http_body_util::BodyExt;
+use charsheet_server::{AppState, Store, auth, build_router, prepare};
+use common::*;
 use sqlx::PgPool;
-use tempfile::TempDir;
-use tower::ServiceExt;
-
-const PASSWORD: &str = "correct horse battery staple";
-
-struct App {
-    router: Router,
-    pool: PgPool,
-    _static: TempDir,
-}
-
-fn config(static_dir: &TempDir, cookie_secure: bool) -> Config {
-    Config {
-        database_url: String::new(),
-        static_dir: static_dir.path().to_owned(),
-        cookie_secure,
-        bootstrap: None,
-    }
-}
-
-fn static_files() -> TempDir {
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("index.html"), "<html>spa</html>").unwrap();
-    std::fs::write(dir.path().join("app.js"), "console.log(1)").unwrap();
-    dir
-}
-
-async fn app_with(pool: PgPool, cookie_secure: bool) -> App {
-    let dir = static_files();
-    let store = Store::new(pool.clone());
-    store
-        .create_user("Karsten", &auth::hash_password(PASSWORD))
-        .await
-        .unwrap();
-    let router = build_router(AppState::new(store, config(&dir, cookie_secure)));
-    App {
-        router,
-        pool,
-        _static: dir,
-    }
-}
-
-async fn app(pool: PgPool) -> App {
-    app_with(pool, true).await
-}
-
-impl App {
-    async fn send(&self, req: Request<Body>) -> Response {
-        self.router.clone().oneshot(req).await.unwrap()
-    }
-
-    async fn get(&self, uri: &str, cookie: Option<&str>) -> Response {
-        let mut req = Request::get(uri);
-        if let Some(c) = cookie {
-            req = req.header(header::COOKIE, c);
-        }
-        self.send(req.body(Body::empty()).unwrap()).await
-    }
-
-    async fn login(&self, username: &str, password: &str, next: &str) -> Response {
-        let body = serde_urlencoded::to_string([
-            ("username", username),
-            ("password", password),
-            ("next", next),
-        ])
-        .unwrap();
-        self.send(
-            Request::post("/login")
-                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(Body::from(body))
-                .unwrap(),
-        )
-        .await
-    }
-
-    /// Log in and return the `name=value` cookie pair.
-    async fn session(&self) -> String {
-        let res = self.login("karsten", PASSWORD, "/").await;
-        assert_eq!(res.status(), StatusCode::SEE_OTHER);
-        cookie_pair(&res)
-    }
-}
-
-fn set_cookie(res: &Response) -> String {
-    res.headers()
-        .get(header::SET_COOKIE)
-        .expect("Set-Cookie header")
-        .to_str()
-        .unwrap()
-        .to_owned()
-}
-
-fn cookie_pair(res: &Response) -> String {
-    set_cookie(res).split(';').next().unwrap().to_owned()
-}
-
-fn location(res: &Response) -> &str {
-    res.headers()
-        .get(header::LOCATION)
-        .unwrap()
-        .to_str()
-        .unwrap()
-}
-
-async fn body(res: Response) -> String {
-    String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap()
-}
 
 // ---------- health ----------
 
@@ -282,7 +176,7 @@ async fn session_unlocks_api_and_app(pool: PgPool) {
         set_cookie(&res).contains("Max-Age=2592000"),
         "cookie lifetime refreshed"
     );
-    assert_eq!(body(res).await, r#"{"username":"karsten"}"#);
+    assert_eq!(body(res).await, r#"{"role":"user","username":"karsten"}"#);
 
     assert_eq!(
         body(app.get("/", Some(&cookie)).await).await,
@@ -525,5 +419,238 @@ async fn connect_works_and_fails_fast() {
         Store::connect("postgres://nobody:nothing@127.0.0.1:1/none")
             .await
             .is_err()
+    );
+}
+
+// ---- Security headers (SEC-9) ----------------------------------------------
+
+fn header_str<'a>(res: &'a Response, name: &str) -> Option<&'a str> {
+    res.headers().get(name).map(|v| v.to_str().unwrap())
+}
+
+#[sqlx::test]
+async fn security_headers_on_every_kind_of_response(pool: PgPool) {
+    let app = app(pool).await;
+    let cookie = app.session().await;
+    let responses = [
+        app.get("/login", None).await,              // page
+        app.get("/healthz", None).await,            // plain text
+        app.get("/api/v1/me", None).await,          // 401 JSON
+        app.get("/somewhere", None).await,          // redirect to login
+        app.get("/api/v1/me", Some(&cookie)).await, // authenticated JSON
+        app.login("karsten", "wrong", "/").await,   // failed sign-in
+    ];
+    for res in &responses {
+        let csp = header_str(res, "content-security-policy").expect("CSP");
+        assert!(csp.contains("default-src 'self'"), "{csp}");
+        assert!(csp.contains("frame-ancestors 'none'"));
+        assert!(csp.contains("upgrade-insecure-requests"));
+        assert_eq!(header_str(res, "x-content-type-options"), Some("nosniff"));
+        assert_eq!(header_str(res, "x-frame-options"), Some("DENY"));
+        assert_eq!(header_str(res, "referrer-policy"), Some("same-origin"));
+        assert_eq!(
+            header_str(res, "cross-origin-opener-policy"),
+            Some("same-origin")
+        );
+        assert_eq!(
+            header_str(res, "cross-origin-resource-policy"),
+            Some("same-origin")
+        );
+        assert!(
+            header_str(res, "permissions-policy")
+                .unwrap()
+                .contains("camera=()")
+        );
+        assert_eq!(header_str(res, "cache-control"), Some("no-store"));
+        assert!(
+            header_str(res, "strict-transport-security")
+                .unwrap()
+                .contains("max-age=")
+        );
+    }
+}
+
+#[sqlx::test]
+async fn no_hsts_or_upgrade_on_plain_http_dev(pool: PgPool) {
+    let app = app_with(pool, false).await;
+    let res = app.get("/login", None).await;
+    assert_eq!(header_str(&res, "strict-transport-security"), None);
+    let csp = header_str(&res, "content-security-policy").unwrap();
+    assert!(!csp.contains("upgrade-insecure-requests"));
+}
+
+#[sqlx::test]
+async fn csp_allows_exactly_the_apps_inline_bootstrap_script(pool: PgPool) {
+    let dir = tempfile::tempdir().unwrap();
+    let index = "<html><body><script>\n  boot();\n</script></body></html>";
+    std::fs::write(dir.path().join("index.html"), index).unwrap();
+    std::fs::create_dir_all(dir.path().join("_app/immutable")).unwrap();
+    std::fs::write(dir.path().join("_app/immutable/a1b2.js"), "x()").unwrap();
+    let store = Store::new(pool.clone());
+    store
+        .create_user("Karsten", &auth::hash_password(PASSWORD))
+        .await
+        .unwrap();
+    let app = App {
+        router: build_router(AppState::new(store, config(&dir, true))),
+        pool,
+        _static: dir,
+    };
+    let cookie = app.session().await;
+
+    let page = app.get("/", Some(&cookie)).await;
+    let csp = header_str(&page, "content-security-policy").unwrap();
+    let expected = charsheet_server::security::inline_script_hashes(index);
+    assert_eq!(expected.len(), 1);
+    assert!(
+        csp.contains(&format!("script-src 'self' {}", expected[0])),
+        "{csp}"
+    );
+    assert!(!csp.contains("unsafe-eval"));
+
+    // Content-hashed build assets are cacheable forever (but only privately).
+    let asset = app.get("/_app/immutable/a1b2.js", Some(&cookie)).await;
+    assert_eq!(asset.status(), StatusCode::OK);
+    assert_eq!(
+        header_str(&asset, "cache-control"),
+        Some("private, max-age=31536000, immutable")
+    );
+}
+
+// ---- Login rate limiting (AUTH-11) -----------------------------------------
+
+use charsheet_server::ratelimit::{Limit, Policy};
+use std::time::Duration;
+
+async fn limited_app(pool: PgPool, window: Duration, client_ip_header: Option<&str>) -> App {
+    let dir = static_files();
+    let store = Store::new(pool.clone());
+    store
+        .create_user("Karsten", &auth::hash_password(PASSWORD))
+        .await
+        .unwrap();
+    let mut cfg = config(&dir, true);
+    cfg.client_ip_header = client_ip_header.map(str::to_owned);
+    let policy = Policy {
+        per_ip_and_user: Limit {
+            max_failures: 2,
+            window,
+        },
+        per_ip: Limit {
+            max_failures: 10,
+            window,
+        },
+        per_user: Limit {
+            max_failures: 10,
+            window,
+        },
+        max_entries: 1000,
+    };
+    App {
+        router: build_router(AppState::with_login_policy(store, cfg, policy)),
+        pool,
+        _static: dir,
+    }
+}
+
+fn login_request() -> axum::http::request::Builder {
+    Request::post("/login").header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+}
+
+fn login_body(username: &str, password: &str) -> Body {
+    Body::from(
+        serde_urlencoded::to_string([
+            ("username", username),
+            ("password", password),
+            ("next", "/"),
+        ])
+        .unwrap(),
+    )
+}
+
+async fn login_as_ip(app: &App, ip: &str, username: &str, password: &str) -> Response {
+    let req = login_request()
+        .header("x-real-ip", ip)
+        .body(login_body(username, password))
+        .unwrap();
+    app.send(req).await
+}
+
+async fn login_from_peer(app: &App, peer: &str, username: &str, password: &str) -> Response {
+    let mut req = login_request()
+        .body(login_body(username, password))
+        .unwrap();
+    let addr: std::net::SocketAddr = peer.parse().unwrap();
+    req.extensions_mut()
+        .insert(axum::extract::ConnectInfo(addr));
+    app.send(req).await
+}
+
+#[sqlx::test]
+async fn repeated_failures_are_rate_limited_before_checking_the_password(pool: PgPool) {
+    let app = limited_app(pool, Duration::from_secs(600), Some("x-real-ip")).await;
+    for _ in 0..2 {
+        let res = login_as_ip(&app, "198.51.100.1", "karsten", "wrong").await;
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    }
+    // Even the right password is refused now (case-insensitive username).
+    let res = login_as_ip(&app, "198.51.100.1", "KARSTEN", PASSWORD).await;
+    assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(res.headers().get(header::SET_COOKIE).is_none());
+    let retry: u64 = header_str(&res, "retry-after").unwrap().parse().unwrap();
+    assert!((590..=600).contains(&retry), "{retry}");
+    assert!(header_str(&res, "content-security-policy").is_some());
+    let page = body(res).await;
+    assert!(
+        page.contains("Too many sign-in attempts. Please wait 10 minutes"),
+        "{page}"
+    );
+    assert!(page.contains(r#"value="KARSTEN""#), "username kept");
+
+    // Someone else (another IP) can still sign in to the same account.
+    let other = login_as_ip(&app, "203.0.113.5", "karsten", PASSWORD).await;
+    assert_eq!(other.status(), StatusCode::SEE_OTHER);
+}
+
+#[sqlx::test]
+async fn rate_limit_uses_the_peer_address_without_a_trusted_header(pool: PgPool) {
+    let app = limited_app(pool, Duration::from_secs(60), None).await;
+    for _ in 0..2 {
+        // A forged header is ignored: it doesn't spread the failures out.
+        let mut req = login_request()
+            .header("x-real-ip", "1.2.3.4")
+            .body(login_body("karsten", "wrong"))
+            .unwrap();
+        let peer: std::net::SocketAddr = "192.0.2.1:4000".parse().unwrap();
+        req.extensions_mut()
+            .insert(axum::extract::ConnectInfo(peer));
+        assert_eq!(app.send(req).await.status(), StatusCode::UNAUTHORIZED);
+    }
+    let blocked = login_from_peer(&app, "192.0.2.1:4001", "karsten", PASSWORD).await;
+    assert_eq!(blocked.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(body(blocked).await.contains("Please wait 1 minute and"));
+    let ok = login_from_peer(&app, "192.0.2.2:4000", "karsten", PASSWORD).await;
+    assert_eq!(ok.status(), StatusCode::SEE_OTHER);
+}
+
+#[sqlx::test]
+async fn a_successful_sign_in_resets_the_count(pool: PgPool) {
+    let app = limited_app(pool, Duration::from_secs(600), Some("x-real-ip")).await;
+    let ip = "198.51.100.9";
+    assert_eq!(
+        login_as_ip(&app, ip, "karsten", "wrong").await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        login_as_ip(&app, ip, "karsten", PASSWORD).await.status(),
+        StatusCode::SEE_OTHER
+    );
+    assert_eq!(
+        login_as_ip(&app, ip, "karsten", "wrong").await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        login_as_ip(&app, ip, "karsten", PASSWORD).await.status(),
+        StatusCode::SEE_OTHER
     );
 }

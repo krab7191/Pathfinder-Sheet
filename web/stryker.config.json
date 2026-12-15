@@ -1,0 +1,26 @@
+{
+	"$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+	"plugins": ["@stryker-mutator/vitest-runner"],
+	"testRunner": "vitest",
+	"vitest": {
+		"configFile": "vite.config.ts",
+		"related": true
+	},
+	"mutate": [
+		"src/lib/**/*.ts",
+		"src/lib/**/*.svelte",
+		"!src/lib/**/*.spec.ts",
+		"!src/lib/index.ts"
+	],
+	"reporters": ["clear-text", "progress", "html"],
+	"htmlReporter": {
+		"fileName": "reports/mutation/index.html"
+	},
+	"tempDirName": ".stryker-tmp",
+	"cleanTempDir": "always",
+	"thresholds": {
+		"high": 90,
+		"low": 75,
+		"break": null
+	}
+}

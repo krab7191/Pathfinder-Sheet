@@ -19,6 +19,20 @@ export async function signIn(page: Page, username = E2E_USER, password = E2E_PAS
 }
 
 export const test = base.extend<{ signedIn: Page }>({
+	/**
+	 * Every test fails if the page breaks the Content-Security-Policy or throws.
+	 * This is what catches a framework upgrade that changes SvelteKit's inline
+	 * bootstrap script in a way the server's CSP hash doesn't cover.
+	 */
+	page: async ({ page }, use) => {
+		const problems: string[] = [];
+		page.on('console', (msg) => {
+			if (/content security policy/i.test(msg.text())) problems.push(`CSP: ${msg.text()}`);
+		});
+		page.on('pageerror', (err) => problems.push(`Uncaught: ${err.message}`));
+		await use(page);
+		expect(problems, problems.join('\n')).toEqual([]);
+	},
 	/** A page that has already signed in and is on the home screen. */
 	signedIn: async ({ page }, use) => {
 		await page.goto('/login');

@@ -14,6 +14,8 @@ export default defineConfig(
 			'test-results/',
 			'playwright-report/',
 			'blob-report/',
+			'reports/',
+			'.stryker-tmp/',
 			'node_modules/'
 		]
 	},

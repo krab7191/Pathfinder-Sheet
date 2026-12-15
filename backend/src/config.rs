@@ -9,6 +9,10 @@ pub struct Config {
     /// Set the `Secure` cookie flag. Only disable for plain-http local development.
     pub cookie_secure: bool,
     pub bootstrap: Option<BootstrapUser>,
+    /// Header holding the real client IP, set by the hosting proxy (for login
+    /// rate limiting). Unset: use the TCP peer address. Never trust a header
+    /// the proxy doesn't overwrite. See docs/DECISIONS.md D22.
+    pub client_ip_header: Option<String>,
 }
 
 /// The first user, created from deployment secrets when the users table is empty.
@@ -60,11 +64,15 @@ impl Config {
             }
             (None, Some(_)) => return Err(ConfigError::Missing("CHARSHEET_BOOTSTRAP_USERNAME")),
         };
+        let client_ip_header = get("CLIENT_IP_HEADER")
+            .map(|h| h.trim().to_ascii_lowercase())
+            .filter(|h| !h.is_empty());
         Ok(Self {
             database_url,
             static_dir,
             cookie_secure,
             bootstrap,
+            client_ip_header,
         })
     }
 }
@@ -89,6 +97,19 @@ mod tests {
         assert_eq!(c.static_dir, PathBuf::from("web/build"));
         assert!(c.cookie_secure);
         assert_eq!(c.bootstrap, None);
+        assert_eq!(c.client_ip_header, None);
+    }
+
+    #[test]
+    fn client_ip_header_is_normalized() {
+        let c = cfg(&[
+            ("DATABASE_URL", "d"),
+            ("CLIENT_IP_HEADER", " X-Forwarded-For "),
+        ])
+        .unwrap();
+        assert_eq!(c.client_ip_header.as_deref(), Some("x-forwarded-for"));
+        let blank = cfg(&[("DATABASE_URL", "d"), ("CLIENT_IP_HEADER", "")]).unwrap();
+        assert_eq!(blank.client_ip_header, None);
     }
 
     #[test]

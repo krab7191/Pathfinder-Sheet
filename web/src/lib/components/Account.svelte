@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { resolve } from '$app/paths';
 	import { NotSignedInError, type Me } from '#lib/api.js';
 
 	type Props = {
@@ -30,6 +31,9 @@
 
 {#if me}
 	<p>Signed in as <strong>{me.username}</strong></p>
+	{#if me.role === 'admin'}
+		<p><a href={resolve('/admin')}>Manage users</a></p>
+	{/if}
 	<form method="post" action="/logout">
 		<button type="submit">Sign out</button>
 	</form>

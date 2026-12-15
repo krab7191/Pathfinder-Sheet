@@ -52,6 +52,9 @@ export default defineConfig({
 						provider: playwright(),
 						instances: [{ browser: 'chromium', headless: true }]
 					},
+					// Any free port for the browser test server, so parallel runs
+					// (mutation testing, two terminals) never collide on a fixed one.
+					api: { port: 0 },
 					include: ['src/**/*.svelte.{test,spec}.{js,ts}'],
 					exclude: ['src/lib/server/**']
 				}

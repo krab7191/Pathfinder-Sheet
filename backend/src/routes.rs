@@ -1,6 +1,9 @@
-use axum::extract::{Query, Request, State};
-use axum::http::header::{HOST, ORIGIN};
-use axum::http::{Method, StatusCode};
+use std::net::SocketAddr;
+use std::time::Instant;
+
+use axum::extract::{ConnectInfo, Query, Request, State};
+use axum::http::header::{HOST, ORIGIN, RETRY_AFTER};
+use axum::http::{HeaderMap, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{any, get, post};
@@ -14,6 +17,8 @@ use crate::AppState;
 use crate::auth::{self, SESSION_COOKIE, SESSION_DAYS};
 use crate::error::AppError;
 use crate::html;
+use crate::ratelimit;
+use crate::security;
 use crate::store::User;
 
 pub fn build_router(state: AppState) -> Router {
@@ -22,6 +27,7 @@ pub fn build_router(state: AppState) -> Router {
 
     let protected = Router::new()
         .route("/api/v1/me", get(me))
+        .merge(crate::admin::routes(state.clone()))
         .route("/api/{*rest}", any(api_not_found))
         .fallback_service(spa)
         .layer(middleware::from_fn_with_state(
@@ -35,6 +41,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/logout", post(logout))
         .merge(protected)
         .layer(middleware::from_fn(same_origin))
+        .layer(middleware::from_fn_with_state(
+            state.security_headers.clone(),
+            security::apply,
+        ))
         .layer(TraceLayer::new_for_http())
         .with_state(state)
 }
@@ -77,8 +87,35 @@ struct LoginForm {
 async fn login_submit(
     State(st): State<AppState>,
     jar: CookieJar,
+    headers: HeaderMap,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     Form(form): Form<LoginForm>,
 ) -> Result<Response, AppError> {
+    let ip = ratelimit::client_ip(
+        &headers,
+        peer.map(|Extension(ConnectInfo(addr))| addr),
+        st.config.client_ip_header.as_deref(),
+    );
+    let who = auth::normalize_username(&form.username);
+    let next = auth::safe_next(form.next.as_deref()).to_owned();
+    // Checked before the (deliberately slow) password hash, so floods are cheap.
+    if let Err(wait) = st.login_limiter.check(&ip, &who, Instant::now()) {
+        tracing::warn!(%ip, user = %who, "sign-in rate limited");
+        let minutes = wait.as_secs().div_ceil(60).max(1);
+        let message = format!(
+            "Too many sign-in attempts. Please wait {minutes} minute{} and try again.",
+            if minutes == 1 { "" } else { "s" }
+        );
+        let page = html::login_page(&next, &form.username, Some(&message));
+        let retry = wait.as_secs().max(1).to_string();
+        return Ok((
+            StatusCode::TOO_MANY_REQUESTS,
+            [(RETRY_AFTER, retry)],
+            Html(page),
+        )
+            .into_response());
+    }
+
     let creds = st.store.user_credentials(&form.username).await?;
     let password = form.password;
     // argon2 is deliberately slow; keep it off the async worker threads.
@@ -92,8 +129,8 @@ async fn login_submit(
     .await
     .expect("password check panicked");
 
-    let next = auth::safe_next(form.next.as_deref()).to_owned();
     let Some(user) = user else {
+        st.login_limiter.record_failure(&ip, &who, Instant::now());
         let page = html::login_page(
             &next,
             &form.username,
@@ -101,6 +138,7 @@ async fn login_submit(
         );
         return Ok((StatusCode::UNAUTHORIZED, Html(page)).into_response());
     };
+    st.login_limiter.record_success(&ip, &who);
     let token = auth::new_session_token();
     st.store.create_session(user.id, &token).await?;
     tracing::info!(user = %user.username, "signed in");
@@ -170,13 +208,9 @@ async fn same_origin(req: Request, next: Next) -> Response {
 }
 
 async fn me(Extension(user): Extension<User>) -> Json<serde_json::Value> {
-    Json(serde_json::json!({ "username": user.username }))
+    Json(serde_json::json!({ "username": user.username, "role": user.role }))
 }
 
-async fn api_not_found() -> Response {
-    (
-        StatusCode::NOT_FOUND,
-        Json(serde_json::json!({ "error": "Not found." })),
-    )
-        .into_response()
+async fn api_not_found() -> AppError {
+    AppError::NotFound
 }

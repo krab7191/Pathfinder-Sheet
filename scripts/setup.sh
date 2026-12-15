@@ -14,6 +14,7 @@ cd "$root"
 CARGO_LLVM_COV_VERSION=0.9.4
 CARGO_DENY_VERSION=0.22.3
 WATCHEXEC_VERSION=2.9.1
+CARGO_MUTANTS_VERSION=27.1.0
 
 step() { printf '\n\033[1m==> %s\033[0m\n' "$1"; }
 have() { command -v "$1" >/dev/null 2>&1; }
@@ -58,6 +59,7 @@ step "Cargo tools (pinned)"
 install_cargo_tool cargo-llvm-cov "$CARGO_LLVM_COV_VERSION"
 install_cargo_tool cargo-deny "$CARGO_DENY_VERSION"
 install_cargo_tool watchexec-cli "$WATCHEXEC_VERSION"
+install_cargo_tool cargo-mutants "$CARGO_MUTANTS_VERSION"
 
 step "JavaScript dependencies"
 pnpm install --frozen-lockfile

@@ -42,24 +42,38 @@ Related: [DECISIONS.md](DECISIONS.md) (why), [upstream-review.md](upstream-revie
 | AUTH-8 | Login doesn't reveal which usernames exist (same message; dummy hash for timing) | D11 | `routes.rs` `login_submit`, `auth::burn_verify` | `api.rs::unknown_user_gets_the_same_error` (timing not measured) | ✅ |
 | AUTH-9 | No open redirect via `next` | D11 | `auth::safe_next` | `auth::next_only_allows_local_paths`, `api.rs::login_ignores_offsite_next`, `::login_page_drops_offsite_next` | ✅ |
 | AUTH-10 | Cross-site state-changing requests refused (CSRF) | D11 | `routes.rs` `same_origin` | `api.rs::cross_site_posts_are_refused`, `::origin_without_host_is_refused`; e2e: "refuses cross-site form posts" | ✅ |
-| AUTH-11 | Rate-limit login attempts (per IP and per username) | D11 open item | n/a | n/a | ⬜ **required before any public exposure** |
+| AUTH-11 | Rate-limit login attempts (per IP and per username) | D11 open item | `ratelimit.rs`, `routes.rs` `login_submit` (D22) | `ratelimit::tests::*`; `api.rs::repeated_failures_are_rate_limited_before_checking_the_password`, `::rate_limit_uses_the_peer_address_without_a_trusted_header`, `::a_successful_sign_in_resets_the_count`; e2e: "repeated wrong passwords are slowed down, politely" | ✅ (set `CLIENT_IP_HEADER` at deploy, OPS-1) |
 | AUTH-12 | First user from deployment secrets; no public sign-up; tool to hash passwords | D3, D11 | `lib.rs` `prepare`, `store.rs` `bootstrap`, `cli.rs`, `make hash-password` | `api.rs::prepare_migrates_and_bootstraps`, `::bootstrap_skipped_when_users_exist`, `cli::*` | ✅ |
 | AUTH-13 | Usernames are case- and whitespace-insensitive | D11 | `auth::normalize_username` | `auth::usernames_normalize`; e2e: "usernames are not case-sensitive" | ✅ |
-| AUTH-14 | Add/remove users and change passwords without a redeploy | forks survey | n/a | n/a | ⬜ |
+| AUTH-14 | Admin page: add a user → app generates a password shown once (easy to read, e.g. `k7xq-m2pd-9wzr-c4tn`, 80 bits) → admin hands it to the tester; reset password (also ends that user's sessions); remove user. No terminal, no redeploy. | UR 2026-12-15 | `admin.rs`, `store.rs`, `auth::generate_password`, `UserAdmin.svelte`, `/admin` (D24) | `tests/admin.rs` (16 tests); `UserAdmin.svelte.spec.ts`; e2e `admin.e2e.ts`: "an admin adds a tester, who signs in with the generated password" | ✅ |
+| AUTH-15 | Only admins can manage users; the bootstrap user is an admin | UR 2026-12-15 | `admin.rs` `require_admin`, `Role` enum, migration 0002 | `admin.rs::ordinary_users_cannot_tell_the_admin_api_exists`, `::the_bootstrap_user_is_an_admin`; e2e: tester can't use /admin | ✅ |
+| AUTH-16 | `make add-user` fallback for when no admin can sign in | UR 2026-12-15 | n/a | n/a | ⬜ |
+| AUTH-17 | Users can change their own password | UR 2026-12-15 | n/a | n/a | 💡 |
+| AUTH-18 | Admin can cancel a user's access at any time, effective immediately (their next request fails): **Disable** ends all their sessions and blocks sign-in but keeps their data (re-enable later); **Remove** deletes them | UR 2026-12-15 | `store.rs` `set_enabled`, `delete_user`; sessions and sign-in check `disabled_at` | `admin.rs::disabling_cuts_access_immediately_and_can_be_undone`, `::a_session_for_a_disabled_account_is_refused_even_if_it_survived`, `::removing_a_user_deletes_the_account_and_its_sessions`; e2e: "disabling a user cuts them off on their next click" | ✅ |
+| AUTH-19 | Decided (D24): passkeys (WebAuthn); no Google, no SMS/email. Self-hosted OIDC only if ever needed | UR 2026-12-15 | n/a | n/a | ⬜ next |
+| AUTH-20 | Decided (D24): TOTP from any authenticator app + one-time recovery codes | UR 2026-12-15 | n/a | n/a | ⬜ next |
+| AUTH-21 | Decided (D24): self-service recovery only for users with 2FA, needing a passkey or a recovery code (not the authenticator code alone); everyone else gets an admin reset | UR 2026-12-15 | n/a | n/a | ⬜ next |
+| AUTH-22 | Any password change or reset ends all the user's other sessions | UR 2026-12-15 | `store.rs` `set_password` (transaction), `set_enabled` | `admin.rs::resetting_a_password_signs_them_out_everywhere` | ✅ for admin resets; self-service changes will reuse it |
+| SEC-12 | **Ownership is absolute.** Every character belongs to exactly one user, set by the server from the session at creation (never from the request body). Every read, update, delete, list, export and import is scoped `WHERE owner_id = <session user>` in the query itself, not checked afterwards. Someone else's character is indistinguishable from a nonexistent one (404, same body, same timing). No endpoint lists other users or their characters. | UR 2026-12-15 ("unlike the old app"), REV §4 | n/a | n/a | ⬜ with the character API |
+| SEC-13 | Roles are minimal: `user` (own characters only) and `admin` (manage accounts). **Admins get no access to other users' characters** either; account management never exposes sheet data | UR 2026-12-15 | `Role`; admin API returns accounts only (no sheet data, no hashes) | `admin.rs::admin_adds_a_user…` (no hash or password in list), `::admins_cannot_lock_themselves_out` | ✅ (re-check when the character API lands) |
+| SEC-14 | Isolation tested exhaustively: a generated test hits *every* character route as user B against user A's character (read, write, delete, list, export, guessed and sequential ids) and expects 404 with no side effects; new routes fail CI until added to it | UR 2026-12-15 | n/a | n/a | ⬜ |
+| SEC-15 | Character ids are random (UUID v4/v7), not sequential, so they can't be enumerated (defence in depth on top of SEC-12) | REV §4 | n/a | n/a | ⬜ |
+| SEC-16 | Postgres row-level security on character tables as a second wall: even a query that forgets `WHERE owner_id` returns nothing that isn't yours | mutation-testing gap review 2026-12-15 | n/a | n/a | ⬜ with the character API |
+| SEC-17 | Automated attack scan (OWASP ZAP baseline) against the e2e server in CI: headers, cookies, common web flaws | gap review 2026-12-15 | n/a | n/a | 💡 |
 
 ## Security and privacy (SEC)
 
 | ID | Requirement | Source | Implemented in | Verified by | Status |
 |---|---|---|---|---|---|
 | SEC-1 | No known-vulnerable Rust dependencies in the build; permissive licenses; crates.io only | UR "fix all CVEs", D16 | `deny.toml` | `make audit` (cargo-deny), CI `Security` | ✅ |
-| SEC-2 | No known-vulnerable JavaScript dependencies | UR | `make audit` (`pnpm audit`) | `make audit` clean 2026-12-14; CI `Security` | ✅ locally; CI run pending |
-| SEC-3 | No secrets committed, ever | D13 | `.gitleaks.toml`, `lefthook.yml` | CI `Security` (full-history gitleaks), pre-commit hook | 🔍 first CI run pending |
+| SEC-2 | No known-vulnerable JavaScript dependencies | UR | `make audit` (`pnpm audit`) | `make audit` clean locally and in CI (#49444936481) | ✅ |
+| SEC-3 | No secrets committed, ever | D13 | `.gitleaks.toml`, `lefthook.yml` | CI full-history gitleaks ✅ (#49444936481; one inherited finding suppressed by fingerprint, ISS-7) | ✅ |
 | SEC-4 | Personal data (real characters, PDFs) never committed | D13 | `.gitignore`, `lefthook.yml` `no-private-data` | pre-commit hook | ✅ |
 | SEC-5 | JavaScript license compliance check | SEC-1 parity | n/a | n/a | ⬜ |
 | SEC-6 | CI supply chain: actions pinned to commit SHAs, read-only token, no persisted credentials | D19 | `.github/workflows/ci.yml` | review of workflow | ✅ |
 | SEC-7 | None of upstream's exploitable flaws carried over: client-controlled DB queries, unauthenticated delete, ownership checked against request body, email/token in public responses | REV §4 | character API (not built yet) | tests to be written with the character API | ⬜ |
 | SEC-8 | Errors never leak internals to clients | D11 | `error.rs` | `api.rs::healthz_reports_database_down_as_503` (generic body) | ✅ |
-| SEC-9 | Security headers: CSP, `X-Content-Type-Options`, `Referrer-Policy`, `frame-ancestors`, HSTS in production | best practice | n/a | n/a | ⬜ |
+| SEC-9 | Security headers: CSP, `X-Content-Type-Options`, `Referrer-Policy`, `frame-ancestors`, HSTS in production | best practice | `security.rs` (D21) | `security::tests::*`; `api.rs::security_headers_on_every_kind_of_response`, `::no_hsts_or_upgrade_on_plain_http_dev`, `::csp_allows_exactly_the_apps_inline_bootstrap_script`; e2e: every test fails on a CSP violation, "pages are served with a strict security policy" | ✅ |
 | SEC-10 | Upstream maintainer told privately about the live site's vulnerabilities (and the 2013 API key in history, ISS-7) | REV, D1 | user action | n/a | ⬜ |
 | SEC-11 | Upstream data reachable via an old statblock link never exposed by us | D2 | private by design | AUTH-1 tests | ✅ |
 
@@ -96,6 +110,9 @@ Related: [DECISIONS.md](DECISIONS.md) (why), [upstream-review.md](upstream-revie
 | UX-3 | Works on mobile viewports | D8 | n/a | Playwright `mobile` project runs every e2e test | ✅ |
 | UX-4 | Print view without overlays covering content | #72 | n/a | n/a | ⬜ |
 | UX-5 | New name and brand, nothing of the original's branding | D7 | placeholder `charsheet` | n/a | ⬜ name TBD |
+| UX-6 | **100% accessibility, no exceptions:** zero axe violations (WCAG 2.2 A/AA + best-practice rules) on every screen and every state (empty, loading, error, dialogs, admin page), on desktop and mobile; Lighthouse accessibility 100 | UR 2026-12-15 | n/a | e2e `expectAccessible` per screen; Lighthouse CI | 🚧 axe on all current screens; best-practice rules and Lighthouse to add |
+| UX-7 | Lighthouse in CI on every page (login, home, admin), mobile and desktop, as a **gate**: Performance ≥ 95, Accessibility 100, Best Practices 100, SEO 100 for every audit except `is-crawlable` (the site is private and deliberately `noindex`, D2). Budgets on JS/CSS size and LCP/CLS/TBT | UR 2026-12-15 | n/a | n/a | ⬜ next after the admin page |
+| UX-8 | Fast on a cold start: login page renders without JS; app shell under 50 KB gzip; immutable assets cached; text compressed (gzip/brotli) | UR 2026-12-15 | `security.rs` cache headers | n/a | 🚧 compression not yet enabled |
 | FEAT-1 | Character sheet parity with the legacy app (abilities, skills, combat, AC, saves, spells, feats, traits, gear, money, notes) | D4 | n/a | n/a | ⬜ |
 | FEAT-2 | Statblock view | legacy | n/a | n/a | ⬜ |
 | FEAT-3 | Sharing a read-only statblock (conflicts with D2 "private"; needs a decision) | legacy | n/a | n/a | 💡 |
@@ -117,14 +134,17 @@ Related: [DECISIONS.md](DECISIONS.md) (why), [upstream-review.md](upstream-revie
 | DEV-9 | Docs let a newcomer contribute without asking anything | UR | `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, PR template | a newcomer actually tries it | 🔍 |
 | DEV-10 | Toolchains pinned: Rust, Node, pnpm, cargo tools, Postgres image | UR | `rust-toolchain.toml`, `.node-version`, `packageManager`, `setup.sh`, `compose.yaml` | n/a | ✅ |
 | DEV-11 | Cleanup commands only touch this project; destructive ones ask first | UR | `Makefile` `down`, `db-reset`, `distclean` | manual | 🔍 |
+| DEV-12 | Mutation testing, local only (heavy, never in CI): `make mutants` runs cargo-mutants (Rust) and Stryker (TypeScript); survivors reviewed periodically and fixed with tests or simpler code | UR 2026-12-15 | `Makefile` `mutants*`, `.cargo/mutants.toml`, `web/stryker.config.json` (D23) | baseline 2026-12-15: web 100%; Rust 94/100 caught → 6 gaps fixed (ISS-10), re-run on those files 100% | ✅ (re-run after the admin page) |
+| DEV-13 | Property-based tests (proptest, fast-check) and a fuzz target for anything that parses outside data: JSON import, the Harsko statblock, usernames | gap review 2026-12-15 | n/a | n/a | ⬜ with JSON import |
+| DEV-14 | Tests are reviewed against the RTM requirement they claim to verify, not only against the code (guards against code and tests sharing one misunderstanding) | gap review 2026-12-15 | PR template checklist | n/a | 💡 |
 
 ## CI/CD (CI, OPS)
 
 | ID | Requirement | Source | Implemented in | Verified by | Status |
 |---|---|---|---|---|---|
-| CI-1 | Staged pipeline, cheapest first: lint + security → tests → e2e → build → `CI passed` | UR, D19 | `.github/workflows/ci.yml` | first run 2026-12-15 (#49443943918): lint, Rust and web coverage, e2e all ✅ on GitHub; Security ✖ (ISS-7) correctly blocked the build and `CI passed` | 🔍 green run pending ISS-7 fix push |
+| CI-1 | Staged pipeline, cheapest first: lint + security → tests → e2e → build → `CI passed` | UR, D19 | `.github/workflows/ci.yml` | first run (#49443943918) Security ✖ correctly blocked build and `CI passed` (ISS-7); second run (#49444936481, 2026-12-15) all 7 jobs ✅ in ~4.5 min | ✅ |
 | CI-2 | 100% coverage gates on both stacks | D8, D12, D17 | `Makefile` `coverage-*`, `vite.config.ts` | CI `rust-tests`, `web-tests` | ✅ locally |
-| CI-3 | `master` protected: PRs only, `CI passed` required, no force-push | UR, D19 | GitHub setting | n/a | ⬜ user to enable |
+| CI-3 | `master` protected: PRs only, `CI passed` required, no force-push | UR, D19 | GitHub setting | ruleset "Master" active 2026-12-15: no deletion, no force-push, PR required, `CI passed` required (Actions app, strict) | 🟡 admin bypass is "always": recommend removing |
 | CI-4 | Grouped weekly dependency updates, gated by CI | D19 | `.github/dependabot.yml` | n/a | ✅ |
 | OPS-1 | Deploy: Render free web service (Docker) + Neon free Postgres, no card | D20 | n/a | n/a | ⬜ |
 | OPS-5 | Production Dockerfile: small image, non-root, healthcheck | D20 | n/a | n/a | ⬜ |
@@ -147,15 +167,20 @@ Bugs, incidents and blockers. Newest at the bottom. Link a requirement when one 
 | ISS-5 | 2026-12-14 | Rust 1.87 too old for current crates (`time` advisory fix, `cargo-audit`) | SEC-1 | ✅ updated to 1.100.1, pinned |
 | ISS-6 | 2026-12-14 | Shuttle is shutting down (docs: "ceasing operations"; no sign-up; pricing page 404) | OPS-1 | ✅ hosting moved to Render + Neon (D20) |
 | ISS-7 | 2026-12-15 | First CI run: gitleaks found an `API_KEY` (mLab-era) in a 2013 upstream commit (`app/scripts/app.js`), at the pre-`legacy/` path the path allowlist didn't cover | SEC-3 | ✅ suppressed by exact fingerprint in `.gitleaksignore` (any new finding still fails); include in the upstream report (SEC-10) |
+| ISS-8 | 2026-12-15 | `Referrer-Policy: no-referrer` made Chrome send `Origin: null` on the login form post, so the CSRF check refused every sign-in | SEC-9, AUTH-10 | ✅ switched to `same-origin`; caught by e2e before shipping (D21) |
+| ISS-9 | 2026-12-15 | Admin users table scrolled sideways on phones but wasn't keyboard-reachable when no row had buttons (axe `scrollable-region-focusable`); only showed up depending on data | UX-1, UX-6 | ✅ focusable labelled region; pinned by a component test |
+| ISS-10 | 2026-12-15 | Mutation testing found 6 untested behaviours: timing defence (`burn_verify`), the 12-character password boundary, rate-limiter pruning edges, error-class names | DEV-12 | ✅ all killed by new tests |
+| ISS-11 | 2026-12-15 | GitGuardian flagged 3: (1) upstream's hard-coded Express session secret `Sho0bd0obe3do0w4h` (`server/web.js`, upstream commit 8734293, now `legacy/`), public upstream since 2014; (2) and (3) "generic password" in `.env` and `compose.yaml`: the local Docker Postgres password `charsheet`, for a database bound to 127.0.0.1 that holds only throwaway dev data | SEC-3, SEC-10 | ✅ triaged: (2)/(3) are deliberate dev-only credentials, so mark them as test credentials in GitGuardian; (1) isn't ours, so mark it there and include it in the upstream report (SEC-10) |
 
 ## Next up
 
 Suggested order. Pick from the top, and update the rows above as you go.
 
-1. Copy `.env` (ISS-2), run `make setup`, and commit the dev environment.
-2. Enable branch protection (CI-3); confirm the first CI run (CI-1, SEC-2, SEC-3).
-3. Smoke-test `make dev` and `make doctor` (DEV-2, DEV-3); manual password-manager check (AUTH-2).
-4. Security headers (SEC-9) and login rate limiting (AUTH-11).
-5. Character data model (DATA-2) and API, with upstream's flaws designed out (SEC-7).
-6. JSON import (DATA-3), then Harsko (MIG-1).
-7. Dockerfile and Render + Neon deploy pipeline (OPS-5, OPS-1…3), backups (DATA-5), monitoring (OPS-4).
+Done 2026-12-15: dev environment committed, branch ruleset, first green CI, `make dev`/`make doctor` smoke tests, security headers, login rate limiting, mutation-testing baseline, admin page and roles.
+
+1. Manual password-manager check (AUTH-2); remove the admin bypass on the ruleset (CI-3).
+2. `make add-user` (AUTH-16), change own password (AUTH-17).
+3. Character data model (DATA-2) and API, owner-scoped by construction (SEC-7, SEC-12, SEC-14, SEC-15).
+4. Passkeys, TOTP 2FA + recovery codes, 2FA-gated recovery (AUTH-19…21, decided in D24). Lighthouse CI gate and compression (UX-6…8).
+5. JSON import (DATA-3), then Harsko (MIG-1).
+6. Dockerfile and Render + Neon deploy pipeline (OPS-5, OPS-1…3), backups (DATA-5), monitoring (OPS-4).

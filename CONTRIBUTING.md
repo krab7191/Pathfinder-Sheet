@@ -139,6 +139,27 @@ Writing tests:
 
 Coverage rules and the reasons behind them: [D12](docs/DECISIONS.md) (Rust), [D17](docs/DECISIONS.md) (web).
 
+### Mutation testing (local, every week or two)
+
+Coverage says a line *ran*; mutation testing says a test would *notice if it
+were wrong*. The tools make small deliberate bugs (`<` → `<=`, `&&` → `||`,
+delete a statement, return a default) and rerun the tests. A mutant that
+survives is a bug your tests would miss. It is slow, so it never runs in CI or
+the git hooks ([D23](docs/DECISIONS.md)).
+
+| Command | What | Time |
+|---|---|---|
+| `make mutants-web` | Stryker on `web/src/lib`; report at `web/reports/mutation/index.html` | ~15 s |
+| `make mutants-rust` | cargo-mutants on `backend/src`; results in `mutants.out/` | minutes |
+| `make mutants-rust FILE=backend/src/auth.rs` | one file only | faster |
+| `make mutants` | both | |
+
+`MUTANTS_JOBS=4` runs more in parallel (each job needs its own build, so ~2 GB
+of disk per job). For each survivor, either add a test that kills it or, if the
+mutated code behaves the same, simplify the code. Survivors that are genuinely
+equivalent can be listed in `exclude_re` in `.cargo/mutants.toml`, with a comment
+saying why.
+
 ## Quality gates
 
 From fastest to slowest (details in [D19](docs/DECISIONS.md)):
