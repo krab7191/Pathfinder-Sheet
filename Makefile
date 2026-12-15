@@ -22,6 +22,7 @@ ARGS ?=
 	db-up db-test-up db-psql db-logs db-reset \
 	test test-rust test-web coverage coverage-rust coverage-web e2e \
 	lint fmt fmt-check clippy web-lint web-check audit check ci \
+	image image-smoke \
 	mutants mutants-rust mutants-web \
 	hash-password down clean distclean
 
@@ -133,6 +134,16 @@ audit: ## Supply chain: known vulnerabilities, licenses, sources
 check: lint coverage e2e audit ## Everything CI runs. Do this before pushing.
 
 ci: check
+
+##@ Release
+
+RELEASE ?= local
+
+image: ## Build the production image (pfchar:local), as CI does
+	@docker build --platform linux/amd64 --build-arg RELEASE=$(RELEASE) -t pfchar:local .
+
+image-smoke: image db-test-up ## Build the image, run it against the test DB, smoke-test it, remove it
+	@$(WITH_ENV) scripts/smoke-image.sh pfchar:local $(RELEASE)
 
 ##@ Mutation testing (local only, slow: run every week or two, never in CI)
 

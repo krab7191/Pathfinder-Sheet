@@ -20,7 +20,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         format!("could not connect to the database ({e}). Is it running? Try `make db-up`, or `make doctor`.")
     })?;
     let app = prepare(store, config).await?;
-    let addr = std::env::var("BIND").unwrap_or_else(|_| "127.0.0.1:8000".into());
+    let addr = Config::bind_address(|k| std::env::var(k).ok());
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
         .map_err(|e| format!("could not listen on {addr} ({e}). Is another server already running? See `make doctor`."))?;

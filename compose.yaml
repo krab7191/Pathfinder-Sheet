@@ -7,8 +7,8 @@
 name: charsheet
 
 x-postgres: &postgres
-  # Matches the major version we target in production. Renovate/Dependabot bumps it.
-  image: postgres:17.8-alpine
+  # Same major version as production (Neon, Postgres 18). Dependabot bumps it.
+  image: postgres:18.7-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
   environment:
     POSTGRES_USER: charsheet
     POSTGRES_PASSWORD: charsheet # local only, never exposed beyond 127.0.0.1
@@ -29,7 +29,10 @@ services:
     ports:
       - "127.0.0.1:${DB_PORT:-55432}:5432"
     volumes:
-      - db-data:/var/lib/postgresql/data
+      # Postgres 18 keeps data in a versioned subfolder of /var/lib/postgresql.
+      # New volume name for 18: the old 17 volume (charsheet_db-data) is left
+      # alone; delete it with `docker volume rm charsheet_db-data` when done.
+      - db-data-18:/var/lib/postgresql
 
   # Test database. Lives in RAM (tmpfs) with durability off: fast, and
   # nothing survives a restart, so test runs can never leak state or fill disk.
@@ -38,7 +41,7 @@ services:
     ports:
       - "127.0.0.1:${TEST_DB_PORT:-55433}:5432"
     tmpfs:
-      - /var/lib/postgresql/data:size=512m
+      - /var/lib/postgresql:size=512m
     command: >-
       postgres
       -c fsync=off
@@ -47,4 +50,4 @@ services:
       -c max_connections=200
 
 volumes:
-  db-data:
+  db-data-18:

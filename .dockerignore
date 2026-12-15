@@ -1,0 +1,18 @@
+# Keep the build context small and free of local or private files.
+*
+!Cargo.toml
+!Cargo.lock
+!backend/
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!.npmrc
+!web/
+web/node_modules/
+web/build/
+web/.svelte-kit/
+web/coverage/
+web/test-results/
+web/playwright-report/
+web/reports/
+web/.stryker-tmp/

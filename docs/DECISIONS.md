@@ -300,6 +300,36 @@ disable/enable, make admin/user, remove.
   could reset it and then pass the second factor with that same phone, so it
   would be one factor, not two. Everyone else asks an admin for a reset.
 
+## D25 — Release pipeline: one tested image, deployed by digest (2026-12-15)
+
+- **Image:** `Dockerfile` builds the Svelte app and the Rust server, then copies
+  both into Google's distroless `cc-debian13:nonroot` base: no shell, no package
+  manager, not root, ~57 MB. Every base image is pinned by tag *and* digest;
+  Dependabot (`docker` ecosystem) proposes updates.
+- **CI job "Container image"** builds it, runs it against Postgres and runs
+  `scripts/smoke.sh` on it (health, redirects, login form, security headers, API
+  401). On `master` it is pushed to `ghcr.io/krab7191/pfchar`, tagged with the
+  commit and `latest`.
+- **CI job "Deploy"** runs only on `master`, after "CI passed". It calls Render's
+  deploy hook with `imgURL=…@sha256:<digest>`, so Render runs exactly the bytes
+  CI tested (Render never builds from source). It then waits until `/version`
+  reports the new commit and reruns the smoke test against the live site. It is
+  skipped, with a warning, until the `RENDER_DEPLOY_HOOK` secret exists.
+- **Render** (`render.yaml` Blueprint): free web service `pfchar`, Oregon, health
+  check `/healthz`, `PORT` 10000. Secrets (`DATABASE_URL`, bootstrap admin) are
+  entered in Render, never in the repo.
+- **Neon**: Postgres 18, AWS us-west-2 (Oregon, next to Render). Use the
+  *direct* connection string (not the pooled one): migrations take an advisory
+  lock, which transaction pooling doesn't support.
+- **Versions** (checked 2026-12-15): Rust 1.100.1, Node 26.15, pnpm 10.34.10,
+  Postgres 18.7 locally to match Neon (17.8 was behind on patches). Known major
+  upgrades not yet taken, with no known vulnerabilities in the current versions:
+  sqlx 0.9, argon2 0.6 + sha2 0.11 (RustCrypto), base64 0.23, TypeScript 7,
+  pnpm 12. RTM DEV-15.
+- `/version` is public: a commit hash says nothing the public repo doesn't.
+- Logging at debug level records which proxy headers carry the client address,
+  to pick `CLIENT_IP_HEADER` from evidence rather than guesswork (D22).
+
 ## Workflow
 - Small, reviewable steps. Claude never runs git; the user commits.
 - Requirements, status and issues are tracked in [RTM.md](RTM.md). Every PR updates it.

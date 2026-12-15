@@ -24,7 +24,7 @@ Prerequisites (install these yourself, once):
 | Docker (with Compose v2) | Compose 2.24+ | [Docker Desktop](https://docs.docker.com/get-docker/) or Docker Engine |
 | rustup | any | <https://rustup.rs>. Don't use a distro Rust package; `rust-toolchain.toml` pins the exact Rust version and rustup installs it. |
 | Node | 24+ (we use 26, see `.node-version`) | [fnm](https://github.com/Schniz/fnm), [mise](https://mise.jdx.dev) or nvm; all read `.node-version` |
-| pnpm | 10.32+ | `npm install -g pnpm` |
+| pnpm | 10.34+ | `npm install -g pnpm@10` |
 
 Then:
 
@@ -185,6 +185,26 @@ you can skip hooks once with `LEFTHOOK=0 git commit …`; CI still checks everyt
 
 Never commit real character data, `.env.local`, or anything secret. Hooks and CI
 will stop you, but don't rely on that.
+
+## Deploying
+
+Nobody deploys by hand. Merging to `master` runs CI; if everything passes, the
+"Container image" job pushes the tested image to GHCR and the "Deploy" job tells
+Render to run exactly that image (by digest), waits for it, and smoke-tests the
+live site at https://pfchar.onrender.com ([D25](docs/DECISIONS.md)).
+
+| | |
+|---|---|
+| `make image` | build the production image locally |
+| `make image-smoke` | build it, run it against the test DB, check it, remove it |
+| `scripts/smoke.sh https://pfchar.onrender.com` | check the live site |
+
+Rolling back: Render dashboard → pfchar → Events → pick an earlier deploy →
+Rollback (the free plan keeps the last two).
+
+Free-plan notes: the site sleeps after 15 idle minutes and the first visit after
+that takes about a minute. Neon's free database pauses too and wakes in well under
+a second.
 
 ## Platform notes
 
