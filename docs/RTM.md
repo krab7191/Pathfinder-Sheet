@@ -60,7 +60,7 @@ Related: [DECISIONS.md](DECISIONS.md) (why), [upstream-review.md](upstream-revie
 | SEC-7 | None of upstream's exploitable flaws carried over: client-controlled DB queries, unauthenticated delete, ownership checked against request body, email/token in public responses | REV §4 | character API (not built yet) | tests to be written with the character API | ⬜ |
 | SEC-8 | Errors never leak internals to clients | D11 | `error.rs` | `api.rs::healthz_reports_database_down_as_503` (generic body) | ✅ |
 | SEC-9 | Security headers: CSP, `X-Content-Type-Options`, `Referrer-Policy`, `frame-ancestors`, HSTS in production | best practice | n/a | n/a | ⬜ |
-| SEC-10 | Upstream maintainer told privately about the live site's vulnerabilities | REV, D1 | user action | n/a | ⬜ |
+| SEC-10 | Upstream maintainer told privately about the live site's vulnerabilities (and the 2013 API key in history, ISS-7) | REV, D1 | user action | n/a | ⬜ |
 | SEC-11 | Upstream data reachable via an old statblock link never exposed by us | D2 | private by design | AUTH-1 tests | ✅ |
 
 ## Reliability (REL)
@@ -122,7 +122,7 @@ Related: [DECISIONS.md](DECISIONS.md) (why), [upstream-review.md](upstream-revie
 
 | ID | Requirement | Source | Implemented in | Verified by | Status |
 |---|---|---|---|---|---|
-| CI-1 | Staged pipeline, cheapest first: lint + security → tests → e2e → build → `CI passed` | UR, D19 | `.github/workflows/ci.yml` | first GitHub run | 🔍 |
+| CI-1 | Staged pipeline, cheapest first: lint + security → tests → e2e → build → `CI passed` | UR, D19 | `.github/workflows/ci.yml` | first run 2026-12-15 (#49443943918): lint, Rust and web coverage, e2e all ✅ on GitHub; Security ✖ (ISS-7) correctly blocked the build and `CI passed` | 🔍 green run pending ISS-7 fix push |
 | CI-2 | 100% coverage gates on both stacks | D8, D12, D17 | `Makefile` `coverage-*`, `vite.config.ts` | CI `rust-tests`, `web-tests` | ✅ locally |
 | CI-3 | `master` protected: PRs only, `CI passed` required, no force-push | UR, D19 | GitHub setting | n/a | ⬜ user to enable |
 | CI-4 | Grouped weekly dependency updates, gated by CI | D19 | `.github/dependabot.yml` | n/a | ✅ |
@@ -146,6 +146,7 @@ Bugs, incidents and blockers. Newest at the bottom. Link a requirement when one 
 | ISS-4 | 2026-12-14 | Broken submodule entry `Hacktoberfest2019-1` (no `.gitmodules`) inherited from upstream | n/a | ✅ removed; next commit drops it |
 | ISS-5 | 2026-12-14 | Rust 1.87 too old for current crates (`time` advisory fix, `cargo-audit`) | SEC-1 | ✅ updated to 1.100.1, pinned |
 | ISS-6 | 2026-12-14 | Shuttle is shutting down (docs: "ceasing operations"; no sign-up; pricing page 404) | OPS-1 | ✅ hosting moved to Render + Neon (D20) |
+| ISS-7 | 2026-12-15 | First CI run: gitleaks found an `API_KEY` (mLab-era) in a 2013 upstream commit (`app/scripts/app.js`), at the pre-`legacy/` path the path allowlist didn't cover | SEC-3 | ✅ suppressed by exact fingerprint in `.gitleaksignore` (any new finding still fails); include in the upstream report (SEC-10) |
 
 ## Next up
 

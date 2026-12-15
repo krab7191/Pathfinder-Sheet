@@ -61,7 +61,8 @@ jobs:
           docker run --rm -v "$PWD:/repo:ro" \
             -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
             ghcr.io/gitleaks/gitleaks:v8.30.0 git /repo \
-            --config /repo/.gitleaks.toml --redact --no-banner --verbose
+            --config /repo/.gitleaks.toml --gitleaks-ignore-path /repo/.gitleaksignore \
+            --redact --no-banner --verbose
       - run: make audit
 
   # ② Rust: unit + integration tests against real Postgres, 100% line/function coverage.
