@@ -99,16 +99,9 @@ async fn login_submit(
     Form(form): Form<LoginForm>,
 ) -> Result<Response, AppError> {
     let peer = peer.map(|Extension(ConnectInfo(addr))| addr);
-    // Shows which header a hosting proxy uses for the real client address, to
-    // choose CLIENT_IP_HEADER (D22). Debug level: off unless RUST_LOG asks.
-    tracing::debug!(
-        ?peer,
-        x_forwarded_for = ?headers.get("x-forwarded-for"),
-        true_client_ip = ?headers.get("true-client-ip"),
-        cf_connecting_ip = ?headers.get("cf-connecting-ip"),
-        x_real_ip = ?headers.get("x-real-ip"),
-        "sign-in client address candidates"
-    );
+    // Which header the hosting proxy uses for the client address (D22, D25).
+    let candidates = ratelimit::address_candidates(&headers);
+    tracing::debug!(?peer, ?candidates, "sign-in client address candidates");
     let ip = ratelimit::client_ip(&headers, peer, st.config.client_ip_header.as_deref());
     let who = auth::normalize_username(&form.username);
     let next = auth::safe_next(form.next.as_deref()).to_owned();

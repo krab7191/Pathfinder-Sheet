@@ -6,3 +6,8 @@
 # (an mLab-era database API key). Public in upstream history since 2013; mLab
 # shut down in 2020. It can't be removed without rewriting all inherited history.
 0e6996af6c6a1e2c7bcdac0e7c4b7d7e76ddf166:app/scripts/app.js:generic-api-key:20
+
+# 2026-12-15: a made-up password in a component test (`wxyz-2345-6789-abcd`),
+# random-looking enough to trip the generic rule. Never a real credential; the
+# test now uses obviously fake values. See docs/RTM.md ISS-15.
+a0e418b64eba17f374c79aa2573404902e63b22e:web/src/lib/components/UserAdmin.svelte.spec.ts:generic-api-key:27

@@ -175,6 +175,7 @@ Bugs, incidents and blockers. Newest at the bottom. Link a requirement when one 
 | ISS-12 | 2026-12-15 | `pnpm audit`: 6 moderate advisories in `qs` and `minimatch`, pulled in by Stryker (dev-only, never shipped) | SEC-2 | ✅ forced patched versions with `overrides` in `pnpm-workspace.yaml`; remove when Stryker updates |
 | ISS-13 | 2026-12-15 | `--network host` in the image smoke test hung on Docker Desktop (WSL): host networking there isn't the real host | DEV-6 | ✅ container joins the compose network and reaches the DB by service name |
 | ISS-14 | 2026-12-15 | Local Postgres 17.8 was behind on security patches (17.12 out) and a major behind production | DEV-10 | ✅ Postgres 18.7, digest-pinned, new volume `db-data-18` (old one left in place) |
+| ISS-15 | 2026-12-15 | PR CI failed twice after a "done": (1) a debug log line added after the last coverage run was uncovered; (2) a made-up password in a component test tripped the full-history secret scan, which `make check` didn't include and the commit hook skipped without gitleaks installed | DEV-2, SEC-3, CI-1 | ✅ root cause: claimed done without running everything CI runs. `make check` now = CI exactly (adds `make secrets`, `image-smoke`); CI calls `make secrets`; commit hook falls back to Docker gitleaks; the log line's logic is a pure, unit-tested function; finding suppressed by fingerprint, test values now obviously fake |
 
 ## Next up
 

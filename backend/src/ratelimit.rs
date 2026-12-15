@@ -170,9 +170,28 @@ pub fn client_ip(
     }
 }
 
+/// Headers a hosting proxy might use for the real client address, with their
+/// values. Logged at debug level on sign-in so `CLIENT_IP_HEADER` can be chosen
+/// from evidence after deploying (docs/DECISIONS.md D22, D25).
+pub fn address_candidates(headers: &HeaderMap) -> Vec<(&'static str, String)> {
+    [
+        "x-forwarded-for",
+        "true-client-ip",
+        "cf-connecting-ip",
+        "x-real-ip",
+    ]
+    .into_iter()
+    .filter_map(|name| {
+        let value = headers.get(name)?.to_str().ok()?;
+        Some((name, value.to_owned()))
+    })
+    .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::http::HeaderValue;
 
     const MIN: Duration = Duration::from_secs(60);
 
@@ -315,6 +334,23 @@ mod tests {
         l.record_failure("2.2.2.2", "b", t + 31 * MIN);
         assert_eq!(l.tracked_keys(), 3);
         assert!(l.check("2.2.2.2", "b", t + 31 * MIN).is_ok());
+    }
+
+    #[test]
+    fn address_candidates_lists_only_present_readable_headers() {
+        let mut h = HeaderMap::new();
+        h.insert("x-forwarded-for", "203.0.113.7, 10.0.0.1".parse().unwrap());
+        h.insert("true-client-ip", "203.0.113.7".parse().unwrap());
+        h.insert("x-real-ip", HeaderValue::from_bytes(b"\xff").unwrap()); // not text
+        h.insert("cookie", "secret".parse().unwrap()); // never included
+        assert_eq!(
+            address_candidates(&h),
+            vec![
+                ("x-forwarded-for", "203.0.113.7, 10.0.0.1".to_owned()),
+                ("true-client-ip", "203.0.113.7".to_owned()),
+            ]
+        );
+        assert!(address_candidates(&HeaderMap::new()).is_empty());
     }
 
     #[test]

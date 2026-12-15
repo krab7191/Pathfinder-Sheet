@@ -26,8 +26,17 @@ pre-commit:
       glob: ".env.local"
       run: echo ".env.local holds personal settings and must not be committed." && exit 1
     secrets:
-      # Uses gitleaks if installed (CI always runs it).
-      run: if command -v gitleaks >/dev/null; then gitleaks git --pre-commit --staged --redact --no-banner; fi
+      # Staged changes only (fast). Uses gitleaks if installed, else the pinned
+      # Docker image, so the check never silently skips (docs/RTM.md ISS-15).
+      run: >-
+        if command -v gitleaks >/dev/null; then
+        gitleaks git --pre-commit --staged --redact --no-banner --config .gitleaks.toml;
+        else
+        docker run --rm -v "$PWD:/repo" -w /repo -e GIT_CONFIG_COUNT=1
+        -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*'
+        ghcr.io/gitleaks/gitleaks:v8.30.0 git /repo --pre-commit --staged
+        --redact --no-banner --config /repo/.gitleaks.toml;
+        fi
 
 # Budget: about a minute. Catches what would obviously fail CI, without
 # needing Docker: Rust integration tests, coverage and e2e run in CI (and
