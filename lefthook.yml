@@ -1,0 +1,47 @@
+# Git hooks, installed by `make hooks` (part of `make setup`).
+# Skip once in an emergency: LEFTHOOK=0 git commit ...   (CI still checks everything)
+# Docs: https://lefthook.dev
+
+pre-commit:
+  parallel: true
+  commands:
+    rust-format:
+      glob: "*.rs"
+      run: cargo fmt --all -- --check
+      fail_text: "Run `make fmt` to format."
+    web-format:
+      root: "web/"
+      glob: "*.{ts,js,svelte,css,html,json}"
+      run: pnpm exec prettier --check {staged_files}
+      fail_text: "Run `make fmt` to format."
+    web-lint:
+      root: "web/"
+      glob: "*.{ts,js,svelte}"
+      run: pnpm exec eslint --max-warnings 0 {staged_files}
+    no-private-data:
+      # Real character data must never be committed (docs/DECISIONS.md D13).
+      glob: "fixtures/private/**"
+      run: echo "fixtures/private/ is personal data and must not be committed." && exit 1
+    no-env-secrets:
+      glob: ".env.local"
+      run: echo ".env.local holds personal settings and must not be committed." && exit 1
+    secrets:
+      # Uses gitleaks if installed (CI always runs it).
+      run: if command -v gitleaks >/dev/null; then gitleaks git --pre-commit --staged --redact --no-banner; fi
+
+# Budget: about a minute. Catches what would obviously fail CI, without
+# needing Docker: Rust integration tests, coverage and e2e run in CI (and
+# `make check`).
+pre-push:
+  parallel: true
+  commands:
+    clippy:
+      run: make clippy
+    rust-unit:
+      run: cargo test --locked --lib --quiet
+    web-check:
+      run: make web-check
+    web-lint:
+      run: make web-lint
+    web-tests:
+      run: make test-web

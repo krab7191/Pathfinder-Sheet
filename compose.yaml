@@ -1,0 +1,50 @@
+# Local infrastructure. Use the Makefile (`make db-up`, `make down`, ...) rather
+# than calling compose directly: it passes both .env and .env.local.
+#
+# Everything here is scoped to the compose project "charsheet", so cleanup
+# commands (`make down`, `make distclean`) never touch your other containers,
+# volumes or images.
+name: charsheet
+
+x-postgres: &postgres
+  # Matches the major version we target in production. Renovate/Dependabot bumps it.
+  image: postgres:17.8-alpine
+  environment:
+    POSTGRES_USER: charsheet
+    POSTGRES_PASSWORD: charsheet # local only, never exposed beyond 127.0.0.1
+    POSTGRES_DB: charsheet
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U charsheet -d charsheet"]
+    interval: 1s
+    timeout: 3s
+    retries: 30
+    start_period: 2s
+  stop_grace_period: 10s
+  restart: "no" # don't come back on reboot; `make db-up` starts it when needed
+
+services:
+  # Development database. Data persists in the named volume until `make db-reset`.
+  db:
+    <<: *postgres
+    ports:
+      - "127.0.0.1:${DB_PORT:-55432}:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+
+  # Test database. Lives in RAM (tmpfs) with durability off: fast, and
+  # nothing survives a restart, so test runs can never leak state or fill disk.
+  db-test:
+    <<: *postgres
+    ports:
+      - "127.0.0.1:${TEST_DB_PORT:-55433}:5432"
+    tmpfs:
+      - /var/lib/postgresql/data:size=512m
+    command: >-
+      postgres
+      -c fsync=off
+      -c synchronous_commit=off
+      -c full_page_writes=off
+      -c max_connections=200
+
+volumes:
+  db-data:

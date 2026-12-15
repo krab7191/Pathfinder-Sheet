@@ -1,0 +1,15 @@
+{
+	"editor.formatOnSave": true,
+	"files.eol": "\n",
+	"files.insertFinalNewline": true,
+	"files.trimTrailingWhitespace": true,
+	"[rust]": { "editor.defaultFormatter": "rust-lang.rust-analyzer" },
+	"[svelte]": { "editor.defaultFormatter": "svelte.svelte-vscode" },
+	"[typescript][javascript][json][jsonc]": { "editor.defaultFormatter": "esbenp.prettier-vscode" },
+	"rust-analyzer.check.command": "clippy",
+	"eslint.workingDirectories": ["web"],
+	"prettier.prettierPath": "web/node_modules/prettier",
+	"playwright.env": { "CHARSHEET_NO_DOTENV": "1" },
+	"search.exclude": { "legacy/**": true, "target/**": true, "**/node_modules": true, "web/build/**": true },
+	"files.watcherExclude": { "**/target/**": true, "**/node_modules/**": true, "legacy/**": true }
+}

@@ -1,10 +1,49 @@
-node_modules
-#dist
-.tmp
-.sass-cache
-app/bower_components
+# --- Environment & secrets -------------------------------------------------
+# `.env` is committed (safe local-dev defaults only). Anything personal or
+# secret goes in a *.local file, which is never committed.
+.env.local
+.env.*.local
 sftp-config.json
-.ht*
-index.php
-.env
-tmp
+
+# Personal data (real characters, exports, PDFs). See docs/DECISIONS.md D13.
+/fixtures/private/
+
+# --- Rust ------------------------------------------------------------------
+/target/
+*.profraw
+lcov.info
+
+# --- Web -------------------------------------------------------------------
+node_modules/
+/web/build/
+/web/.svelte-kit/
+/web/coverage/
+/web/test-results/
+/web/playwright-report/
+/web/blob-report/
+/web/playwright/.cache/
+
+# --- Tooling ---------------------------------------------------------------
+/.cache/
+coverage/
+*.log
+.eslintcache
+
+# --- OS / editors ----------------------------------------------------------
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*~
+.idea/
+# Shared VS Code settings are committed; personal ones aren't.
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+!.vscode/launch.json
+
+# --- Legacy app (kept for reference until the rewrite replaces it) ----------
+legacy/node_modules/
+legacy/app/bower_components/
+legacy/.tmp/
+legacy/.sass-cache/

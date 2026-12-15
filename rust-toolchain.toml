@@ -1,0 +1,5 @@
+# Pin the toolchain so every collaborator and CI builds with the same Rust.
+# rustup installs this automatically on first cargo invocation.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy", "llvm-tools-preview"]

@@ -1,0 +1,12 @@
+{
+	"recommendations": [
+		"rust-lang.rust-analyzer",
+		"tamasfe.even-better-toml",
+		"svelte.svelte-vscode",
+		"dbaeumer.vscode-eslint",
+		"esbenp.prettier-vscode",
+		"ms-playwright.playwright",
+		"vitest.explorer",
+		"editorconfig.editorconfig"
+	]
+}

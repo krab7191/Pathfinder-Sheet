@@ -1,0 +1,152 @@
+# The merge gate. Stages run cheapest-first; each waits for the one before, so a
+# formatting mistake fails in about a minute instead of after the whole run.
+#
+#   ① checks + security  →  ② rust-tests, web-tests  →  ③ e2e  →  ④ build  →  ✅ ci-passed
+#
+# Branch protection requires only "CI passed" (the last job), which fails if any
+# stage failed, was cancelled or was skipped. Deploys must depend on this
+# workflow succeeding on the default branch (docs/DECISIONS.md D19).
+#
+# Every step calls the same `make` targets developers run locally.
+
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  # New pushes to a PR cancel the stale run; runs on the default branch always finish.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  FORCE_COLOR: "1"
+
+jobs:
+  # ① Fast static checks: formatting, lints, type checks.
+  checks:
+    name: Lint & typecheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: make lint
+
+  # ① Supply chain and secrets, in parallel with lint.
+  security:
+    name: Security
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # scan the full history, not just this commit
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          rust-tools: cargo-deny@0.22.3
+      - name: Secret scan (full git history)
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" \
+            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
+            ghcr.io/gitleaks/gitleaks:v8.30.0 git /repo \
+            --config /repo/.gitleaks.toml --redact --no-banner --verbose
+      - run: make audit
+
+  # ② Rust: unit + integration tests against real Postgres, 100% line/function coverage.
+  rust-tests:
+    name: Rust tests & coverage
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          node: "false"
+          rust-tools: cargo-llvm-cov@0.9.4
+      - run: make coverage-rust
+
+  # ② Web: unit + component tests (component tests in Chromium), 100% coverage of src/lib.
+  web-tests:
+    name: Web tests & coverage
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          playwright: "true"
+      - run: make coverage-web
+
+  # ③ The real built app in a browser: flows, accessibility (axe), desktop + mobile.
+  e2e:
+    name: End-to-end
+    needs: [rust-tests, web-tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          playwright: "true"
+      - run: make e2e
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report
+          path: web/playwright-report/
+          retention-days: 14
+
+  # ④ The exact artefacts a deploy would ship.
+  build:
+    name: Release build
+    needs: [e2e, security]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: make build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ github.sha }}
+          path: |
+            target/release/charsheet-server
+            web/build/
+          retention-days: 30
+
+  # The single required status check for branch protection.
+  ci-passed:
+    name: CI passed
+    if: always()
+    needs: [checks, security, rust-tests, web-tests, e2e, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Every stage succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "stage results: $RESULTS"
+          for r in $RESULTS; do [[ "$r" == success ]] || exit 1; done

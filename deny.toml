@@ -1,0 +1,38 @@
+# cargo-deny: the Rust supply-chain gate (`make audit`, CI).
+# Checks only crates that are actually built, unlike `cargo audit`, which scans
+# every entry in Cargo.lock. sqlx lists its unused MySQL/SQLite drivers there
+# (and their advisories) even though they are never compiled. See docs/DECISIONS.md D16.
+
+[graph]
+all-features = false
+
+[advisories]
+# Fail on any known vulnerability, and on unmaintained/yanked crates we depend on directly.
+unmaintained = "workspace"
+yanked = "deny"
+ignore = []
+
+[licenses]
+# Permissive licenses only. Add here deliberately, with a reason in the PR.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

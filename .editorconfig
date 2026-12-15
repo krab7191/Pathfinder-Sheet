@@ -1,21 +1,24 @@
-# EditorConfig helps developers define and maintain consistent
-# coding styles between different editors and IDEs
-# editorconfig.org
-
+# https://editorconfig.org — most editors pick this up automatically.
 root = true
 
-
 [*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 2
 
-# Change these settings to your own preference
-indent_style = tab
+[*.rs]
 indent_size = 4
 
-# We recommend you to keep these unchanged
-end_of_line = lf
-charset = utf-8
-trim_trailing_whitespace = true
-insert_final_newline = true
+[{Makefile,*.mk}]
+indent_style = tab
 
 [*.md]
 trim_trailing_whitespace = false
+
+# Untouched upstream code keeps its original tab style.
+[legacy/**]
+indent_style = tab
+indent_size = 4

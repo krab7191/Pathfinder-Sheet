@@ -1,1 +1,29 @@
-* text=auto
+# Normalise line endings so Windows checkouts don't break scripts, Docker
+# entrypoints or snapshot tests. Text files are stored and checked out as LF.
+* text=auto eol=lf
+
+# Scripts must be LF even if someone overrides core.autocrlf.
+*.sh     text eol=lf
+Makefile text eol=lf
+
+# Windows-only scripts keep CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Binary assets: never touch.
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.gif   binary
+*.ico   binary
+*.pdf   binary
+*.woff  binary
+*.woff2 binary
+*.ttf   binary
+*.eot   binary
+
+# Generated files: collapse in diffs, exclude from language stats.
+Cargo.lock     linguist-generated=true -diff
+pnpm-lock.yaml linguist-generated=true -diff
+legacy/**      linguist-vendored=true

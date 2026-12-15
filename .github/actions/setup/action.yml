@@ -1,0 +1,50 @@
+name: Set up toolchains
+description: Rust (from rust-toolchain.toml), Node (from .node-version), pnpm (from packageManager), cached.
+
+inputs:
+  rust-tools:
+    description: Extra cargo tools to install (taiki-e/install-action syntax). Versions match scripts/setup.sh.
+    required: false
+    default: ""
+  node:
+    description: Install Node, pnpm and JavaScript dependencies.
+    required: false
+    default: "true"
+  playwright:
+    description: Install Playwright Chromium (with system dependencies).
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Rust toolchain (rust-toolchain.toml)
+      shell: bash
+      run: rustup show active-toolchain || rustup toolchain install
+
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        # Don't let PR builds overwrite the main branch's cache.
+        save-if: ${{ github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main' }}
+
+    - if: inputs.rust-tools != ''
+      uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      with:
+        tool: ${{ inputs.rust-tools }}
+
+    - if: inputs.node == 'true'
+      uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+    - if: inputs.node == 'true'
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: .node-version
+        cache: pnpm
+
+    - if: inputs.node == 'true'
+      shell: bash
+      run: pnpm install --frozen-lockfile
+
+    - if: inputs.playwright == 'true'
+      shell: bash
+      run: pnpm --dir web exec playwright install --with-deps chromium

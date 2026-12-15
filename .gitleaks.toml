@@ -1,0 +1,16 @@
+# Secret scanning (CI, and the pre-commit hook when gitleaks is installed).
+# Start from gitleaks' default rules and allow only what is known and documented.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "argon2 password hashes are not secrets (throwaway dev/e2e logins, docs/DECISIONS.md D14)"
+regexes = ['''\$argon2id\$v=19\$[A-Za-z0-9+/=,$]+''']
+
+[[allowlists]]
+description = "Upstream code kept for reference; its hard-coded secrets are documented in docs/upstream-review.md §4"
+paths = ['''^legacy/''']
+
+[[allowlists]]
+description = "Local build output and dependencies are never committed (only matters for `gitleaks dir` scans)"
+paths = ['''^target/''', '''node_modules/''', '''^web/(build|\.svelte-kit)/''']

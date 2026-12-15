@@ -1,0 +1,14 @@
+# Package managers
+package-lock.json
+pnpm-lock.yaml
+
+# Generated
+/build/
+/.svelte-kit/
+/coverage/
+/test-results/
+/playwright-report/
+/blob-report/
+
+# Static assets are served as-is
+/static/
