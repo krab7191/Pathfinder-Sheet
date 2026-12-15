@@ -22,9 +22,12 @@ pre-commit:
       # Real character data must never be committed (docs/DECISIONS.md D13).
       glob: "fixtures/private/**"
       run: echo "fixtures/private/ is personal data and must not be committed." && exit 1
-    no-env-secrets:
-      glob: ".env.local"
-      run: echo ".env.local holds personal settings and must not be committed." && exit 1
+    no-env-files:
+      # Backstop for .gitignore: refuses any staged .env file except the templates.
+      run: >-
+        bad=$(git diff --cached --name-only --diff-filter=ACMR |
+        grep -E '(^|/)\.env(\.|$)' | grep -vE '(^|/)\.env(\.local)?\.example$' || true);
+        if [ -n "$bad" ]; then echo "Refusing to commit env files (they may hold secrets):"; echo "$bad"; exit 1; fi
     secrets:
       # Staged changes only (fast). Uses gitleaks if installed, else the pinned
       # Docker image, so the check never silently skips (docs/RTM.md ISS-15).

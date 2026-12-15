@@ -120,9 +120,12 @@ exported JSON or the old PDF sheet, lives in `fixtures/private/`, which is
 gitignored. Committed test fixtures are made-up characters.
 
 ## D14 — Configuration: `.env`, `.env.local`, production secrets (2026-12-14)
-- `.env` is **committed** and holds safe local-development defaults only: ports,
-  local DB URLs, log levels, and a throwaway `dev` login (`dev` / `charsheet-dev`).
-  It must never hold a real secret.
+- **No `.env` file is ever committed** (changed 2026-12-15; it used to be).
+  `.gitignore` ignores `.env` and `.env.*`, and a pre-commit hook refuses to
+  commit any of them. Only the templates are committed: `.env.example` (local
+  defaults: ports, local DB URLs, log levels, a throwaway `dev` login
+  `dev` / `charsheet-dev`) and `.env.local.example`. `make setup` and CI copy
+  `.env.example` to `.env`.
 - `.env.local` is gitignored and holds personal overrides and anything secret (for
   example, pointing a local server at a Neon test branch). `make setup` creates it
   from `.env.local.example`.
@@ -131,7 +134,7 @@ gitignored. Committed test fixtures are made-up characters.
   containing `$` use single quotes, which every loader reads literally.
 - Production never reads `.env` files. Config comes from the host's secret store
   (D20). The e2e server sets `CHARSHEET_NO_DOTENV=1` so local files can't leak in.
-- The argon2 hashes in `.env` and `web/e2e/credentials.ts` are throwaway and not
+- The argon2 hashes in `.env.example` and `web/e2e/credentials.ts` are throwaway and not
   secrets. `.gitleaks.toml` allowlists argon2 hashes for that reason.
 
 ## D15 — Legacy app moved to `legacy/` (2026-12-14)
@@ -254,6 +257,13 @@ wait N minutes" (HTTP 429 + `Retry-After`) and keeps the username.
   proxy sets; for lists like `X-Forwarded-For` the **last** entry is used (the
   first can be forged). Set it at deploy time (OPS-1), after checking what Render
   actually sends.
+- **Render, measured 2026-12-15:** the TCP peer is `127.0.0.1` (Render's proxy),
+  so without a header every visitor shared one bucket. `X-Forwarded-For` was
+  `client, cloudflare, render-internal`, so its *last* entry is Render's internal
+  `10.x` address: wrong here. `CF-Connecting-IP` held exactly the client, and
+  Cloudflare answers any request that tries to supply it with a 403 (error 1000),
+  so it can't be forged; `True-Client-IP` and `X-Forwarded-For` from the client
+  pass straight through. **`CLIENT_IP_HEADER=cf-connecting-ip`** (`render.yaml`).
 
 ## D23 — Mutation testing, local only (2026-12-15)
 

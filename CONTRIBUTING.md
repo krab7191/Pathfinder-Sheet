@@ -91,8 +91,9 @@ Cleanup commands only ever touch this project's containers and volumes.
 
 | File | Committed? | Purpose |
 |---|---|---|
-| `.env` | yes | Safe local defaults (ports, local DB URLs, the throwaway `dev` login). **Never put a real secret here.** |
-| `.env.local` | no (gitignored) | Your overrides and secrets. Created by `make setup` from `.env.local.example`. |
+| `.env.example` | yes | Template: local defaults (ports, local DB URLs, the throwaway `dev` login). No secrets. |
+| `.env` | **never** | Created by `make setup` from `.env.example`. Gitignored; the commit hook refuses it. |
+| `.env.local` | **never** | Your overrides and secrets. Created by `make setup` from `.env.local.example`. |
 
 Precedence, everywhere: **real environment > `.env.local` > `.env`**.
 

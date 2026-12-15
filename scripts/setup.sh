@@ -26,9 +26,14 @@ docker info >/dev/null 2>&1 || die "Docker isn't running. Start Docker Desktop (
 have rustup || die "rustup not found. Install it from https://rustup.rs"
 have node || die "node not found. Install Node 24+ (see .node-version)."
 have pnpm || die "pnpm not found. Install it: npm install -g pnpm"
-[[ -f .env ]] || die ".env is missing. It's committed to the repo; restore it from git."
 
 step "Local config"
+if [[ -f .env ]]; then
+	echo ".env already exists (left untouched)"
+else
+	cp .env.example .env
+	echo "Created .env from .env.example (gitignored; never committed)"
+fi
 if [[ -f .env.local ]]; then
 	echo ".env.local already exists (left untouched)"
 else

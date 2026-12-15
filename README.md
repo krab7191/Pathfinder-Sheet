@@ -6,7 +6,7 @@ This is a fork of [Mottokrosh/Sheet](https://github.com/Mottokrosh/Sheet), rebui
 from scratch. The original is no longer maintained and its database has been
 down, so this version is being rewritten to be reliable and private.
 
-**Live site:** coming soon.
+**Live site:** https://pfchar.onrender.com (private; it may take a minute to wake up).
 **Want to try it?** It's invite-only while it's being tested. Ask
 [@krab7191](https://github.com/krab7191) for a login.
 
