@@ -1,0 +1,26 @@
+# Render Blueprint (docs/DECISIONS.md D25). Render runs the image CI built and
+# tested; it never builds from source. CI deploys each green `master` commit by
+# digest through the deploy hook, so autoDeploy settings don't apply.
+services:
+  - type: web
+    name: pfchar
+    runtime: image
+    image:
+      url: ghcr.io/krab7191/pfchar:latest
+    plan: free
+    region: oregon # Neon's us-west-2 (Oregon) is next door
+    healthCheckPath: /healthz
+    envVars:
+      - key: PORT
+        value: "10000"
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: RUST_LOG
+        value: info,tower_http=warn
+      # Secrets: Render asks for these when the Blueprint is created.
+      - key: DATABASE_URL # Neon *direct* (not pooled) connection string, sslmode=require
+        sync: false
+      - key: CHARSHEET_BOOTSTRAP_USERNAME # your admin username
+        sync: false
+      - key: CHARSHEET_BOOTSTRAP_PASSWORD_HASH # from `make hash-password`
+        sync: false

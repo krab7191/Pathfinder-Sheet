@@ -134,9 +134,10 @@ Related: [DECISIONS.md](DECISIONS.md) (why), [upstream-review.md](upstream-revie
 | DEV-9 | Docs let a newcomer contribute without asking anything | UR | `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, PR template | a newcomer actually tries it | 🔍 |
 | DEV-10 | Toolchains pinned: Rust, Node, pnpm, cargo tools, Postgres image | UR | `rust-toolchain.toml`, `.node-version`, `packageManager`, `setup.sh`, `compose.yaml` | n/a | ✅ |
 | DEV-11 | Cleanup commands only touch this project; destructive ones ask first | UR | `Makefile` `down`, `db-reset`, `distclean` | manual | 🔍 |
-| DEV-12 | Mutation testing, local only (heavy, never in CI): `make mutants` runs cargo-mutants (Rust) and Stryker (TypeScript); survivors reviewed periodically and fixed with tests or simpler code | UR 2026-12-15 | `Makefile` `mutants*`, `.cargo/mutants.toml`, `web/stryker.config.json` (D23) | baseline 2026-12-15: web 100%; Rust 94/100 caught → 6 gaps fixed (ISS-10), re-run on those files 100% | ✅ (re-run after the admin page) |
+| DEV-12 | Mutation testing, local only (heavy, never in CI): `make mutants` runs cargo-mutants (Rust) and Stryker (TypeScript); survivors reviewed periodically and fixed with tests or simpler code | UR 2026-12-15 | `Makefile` `mutants*`, `.cargo/mutants.toml`, `web/stryker.config.json` (D23) | baseline 2026-12-15: web 100%; Rust 94/100 caught → 6 gaps fixed (ISS-10), re-run on those files 100% | ✅ web after admin page 92.8% (17 survivors to review); Rust re-run pending |
 | DEV-13 | Property-based tests (proptest, fast-check) and a fuzz target for anything that parses outside data: JSON import, the Harsko statblock, usernames | gap review 2026-12-15 | n/a | n/a | ⬜ with JSON import |
 | DEV-14 | Tests are reviewed against the RTM requirement they claim to verify, not only against the code (guards against code and tests sharing one misunderstanding) | gap review 2026-12-15 | PR template checklist | n/a | 💡 |
+| DEV-15 | Major dependency upgrades, one focused PR each with the full gate and a mutation run: sqlx 0.9, argon2 0.6 + sha2 0.11, base64 0.23, TypeScript 7, pnpm 12 | UR 2026-12-15 (security) | n/a | n/a | ⬜ |
 
 ## CI/CD (CI, OPS)
 
@@ -146,9 +147,9 @@ Related: [DECISIONS.md](DECISIONS.md) (why), [upstream-review.md](upstream-revie
 | CI-2 | 100% coverage gates on both stacks | D8, D12, D17 | `Makefile` `coverage-*`, `vite.config.ts` | CI `rust-tests`, `web-tests` | ✅ locally |
 | CI-3 | `master` protected: PRs only, `CI passed` required, no force-push | UR, D19 | GitHub setting | ruleset "Master" active 2026-12-15: no deletion, no force-push, PR required, `CI passed` required (Actions app, strict) | 🟡 admin bypass is "always": recommend removing |
 | CI-4 | Grouped weekly dependency updates, gated by CI | D19 | `.github/dependabot.yml` | n/a | ✅ |
-| OPS-1 | Deploy: Render free web service (Docker) + Neon free Postgres, no card | D20 | n/a | n/a | ⬜ |
-| OPS-5 | Production Dockerfile: small image, non-root, healthcheck | D20 | n/a | n/a | ⬜ |
-| OPS-2 | Deploys only from `master` after `CI passed`, behind an approval environment | UR, D19 | n/a | n/a | ⬜ |
+| OPS-1 | Deploy: Render free web service (Docker) + Neon free Postgres, no card | D20 | `render.yaml`, Neon (D25) | live smoke test after each deploy | 🚧 waiting on Render/Neon setup |
+| OPS-5 | Production Dockerfile: small image, non-root, healthcheck | D20 | `Dockerfile`, `.dockerignore` (D25): distroless Debian 13, non-root, digest-pinned, 57 MB | CI "Container image" smoke test; `make image-smoke` | ✅ |
+| OPS-2 | Deploys only from `master` after `CI passed`, behind an approval environment | UR, D19 | CI `deploy` job: `master` only, after `CI passed`, by image digest, `production` environment | first deploy | 🚧 |
 | OPS-3 | Production config only from platform secrets; `.env` files never read in production | D14 | `main.rs` loads dotenv only when the files exist; image won't contain them | n/a | 🟡 verify in Dockerfile (OPS-5) |
 | OPS-4 | Uptime monitoring with alerts (the old site died silently) | ISS-1 | n/a | n/a | ⬜ |
 
@@ -171,6 +172,10 @@ Bugs, incidents and blockers. Newest at the bottom. Link a requirement when one 
 | ISS-9 | 2026-12-15 | Admin users table scrolled sideways on phones but wasn't keyboard-reachable when no row had buttons (axe `scrollable-region-focusable`); only showed up depending on data | UX-1, UX-6 | ✅ focusable labelled region; pinned by a component test |
 | ISS-10 | 2026-12-15 | Mutation testing found 6 untested behaviours: timing defence (`burn_verify`), the 12-character password boundary, rate-limiter pruning edges, error-class names | DEV-12 | ✅ all killed by new tests |
 | ISS-11 | 2026-12-15 | GitGuardian flagged 3: (1) upstream's hard-coded Express session secret `Sho0bd0obe3do0w4h` (`server/web.js`, upstream commit 8734293, now `legacy/`), public upstream since 2014; (2) and (3) "generic password" in `.env` and `compose.yaml`: the local Docker Postgres password `charsheet`, for a database bound to 127.0.0.1 that holds only throwaway dev data | SEC-3, SEC-10 | ✅ triaged: (2)/(3) are deliberate dev-only credentials, so mark them as test credentials in GitGuardian; (1) isn't ours, so mark it there and include it in the upstream report (SEC-10) |
+| ISS-12 | 2026-12-15 | `pnpm audit`: 6 moderate advisories in `qs` and `minimatch`, pulled in by Stryker (dev-only, never shipped) | SEC-2 | ✅ forced patched versions with `overrides` in `pnpm-workspace.yaml`; remove when Stryker updates |
+| ISS-13 | 2026-12-15 | `--network host` in the image smoke test hung on Docker Desktop (WSL): host networking there isn't the real host | DEV-6 | ✅ container joins the compose network and reaches the DB by service name |
+| ISS-14 | 2026-12-15 | Local Postgres 17.8 was behind on security patches (17.12 out) and a major behind production | DEV-10 | ✅ Postgres 18.7, digest-pinned, new volume `db-data-18` (old one left in place) |
+| ISS-15 | 2026-12-15 | PR CI failed twice after a "done": (1) a debug log line added after the last coverage run was uncovered; (2) a made-up password in a component test tripped the full-history secret scan, which `make check` didn't include and the commit hook skipped without gitleaks installed | DEV-2, SEC-3, CI-1 | ✅ root cause: claimed done without running everything CI runs. `make check` now = CI exactly (adds `make secrets`, `image-smoke`); CI calls `make secrets`; commit hook falls back to Docker gitleaks; the log line's logic is a pure, unit-tested function; finding suppressed by fingerprint, test values now obviously fake |
 
 ## Next up
 

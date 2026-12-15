@@ -102,7 +102,7 @@ fi
 
 if have pnpm; then
 	pnpm_v="$(pnpm --version)"
-	if version_ge "$pnpm_v" 10.32.0; then ok "pnpm $pnpm_v"; else fail "pnpm $pnpm_v is too old" "Need 10.32+: npm install -g pnpm@latest"; fi
+	if version_ge "$pnpm_v" 10.34.0; then ok "pnpm $pnpm_v"; else fail "pnpm $pnpm_v is too old" "Need 10.34+: npm install -g pnpm@10"; fi
 else
 	fail "pnpm not found" "npm install -g pnpm   (or see https://pnpm.io/installation)"
 fi

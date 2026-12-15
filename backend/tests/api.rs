@@ -14,6 +14,14 @@ use sqlx::PgPool;
 // ---------- health ----------
 
 #[sqlx::test]
+async fn version_is_public_and_names_the_build(pool: PgPool) {
+    let app = app(pool).await;
+    let res = app.get("/version", None).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(body(res).await, "test-release");
+}
+
+#[sqlx::test]
 async fn healthz_ok(pool: PgPool) {
     let app = app(pool).await;
     let res = app.get("/healthz", None).await;

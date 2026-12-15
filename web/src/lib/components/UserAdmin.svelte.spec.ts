@@ -22,9 +22,9 @@ function fakeApi(overrides: Partial<AdminApi> = {}): AdminApi {
 	return {
 		list: vi.fn(() => Promise.resolve([boss, kai])),
 		create: vi.fn<AdminApi['create']>((username, role) =>
-			Promise.resolve({ account: account(3, username, { role }), password: 'abcd-efgh-jkmn-pqrs' })
+			Promise.resolve({ account: account(3, username, { role }), password: 'fake-fake-fake-one' })
 		),
-		resetPassword: vi.fn(() => Promise.resolve({ password: 'wxyz-2345-6789-abcd' })),
+		resetPassword: vi.fn(() => Promise.resolve({ password: 'fake-fake-fake-two' })),
 		setEnabled: vi.fn<AdminApi['setEnabled']>((id, enabled) =>
 			Promise.resolve({ ...kai, id, disabled: !enabled, sessions: 0 })
 		),
@@ -117,7 +117,7 @@ describe('UserAdmin.svelte', () => {
 		await expectText(handover, 'New user for Tester');
 		await expect
 			.element(page.getByTestId('handover-password'))
-			.toHaveTextContent('abcd-efgh-jkmn-pqrs');
+			.toHaveTextContent('fake-fake-fake-one');
 		// The form is cleared for the next one, and the list stays sorted.
 		await expect.element(page.getByLabelText('Username')).toHaveValue('');
 		await expect.element(page.getByLabelText('Admin (can manage users)')).not.toBeChecked();
@@ -128,7 +128,7 @@ describe('UserAdmin.svelte', () => {
 		expect(names).toEqual(['boss (you)', 'kai', 'Tester']);
 
 		await page.getByRole('button', { name: 'Copy password' }).click();
-		expect(props.copy).toHaveBeenCalledWith('abcd-efgh-jkmn-pqrs');
+		expect(props.copy).toHaveBeenCalledWith('fake-fake-fake-one');
 		await expect.element(page.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
 
 		await page.getByRole('button', { name: 'Done' }).click();
@@ -177,7 +177,7 @@ describe('UserAdmin.svelte', () => {
 		await expectText(page.getByTestId('handover'), 'New password for kai');
 		await expect
 			.element(page.getByTestId('handover-password'))
-			.toHaveTextContent('wxyz-2345-6789-abcd');
+			.toHaveTextContent('fake-fake-fake-two');
 		await expectText(row('kai'), '0 devices');
 	});
 
@@ -267,7 +267,7 @@ describe('UserAdmin.svelte', () => {
 		await page.getByRole('button', { name: 'Reset password for kai' }).click();
 		expect(confirm).toHaveBeenCalledOnce();
 		await page.getByRole('button', { name: 'Copy password' }).click();
-		expect(writeText).toHaveBeenCalledWith('wxyz-2345-6789-abcd');
+		expect(writeText).toHaveBeenCalledWith('fake-fake-fake-two');
 		confirm.mockRestore();
 		writeText.mockRestore();
 	});

@@ -37,6 +37,7 @@ pub fn build_router(state: AppState) -> Router {
 
     Router::new()
         .route("/healthz", get(healthz))
+        .route("/version", get(version))
         .route("/login", get(login_form).post(login_submit))
         .route("/logout", post(logout))
         .merge(protected)
@@ -62,6 +63,12 @@ fn session_cookie(token: String, secure: bool) -> Cookie<'static> {
 async fn healthz(State(st): State<AppState>) -> Result<&'static str, AppError> {
     st.store.ping().await?;
     Ok("ok")
+}
+
+/// The running build, so a deploy can confirm the new release is live. Public:
+/// a commit hash reveals nothing that isn't already in the public repository.
+async fn version(State(st): State<AppState>) -> String {
+    st.config.release.clone()
 }
 
 #[derive(Deserialize)]
@@ -91,11 +98,11 @@ async fn login_submit(
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     Form(form): Form<LoginForm>,
 ) -> Result<Response, AppError> {
-    let ip = ratelimit::client_ip(
-        &headers,
-        peer.map(|Extension(ConnectInfo(addr))| addr),
-        st.config.client_ip_header.as_deref(),
-    );
+    let peer = peer.map(|Extension(ConnectInfo(addr))| addr);
+    // Which header the hosting proxy uses for the client address (D22, D25).
+    let candidates = ratelimit::address_candidates(&headers);
+    tracing::debug!(?peer, ?candidates, "sign-in client address candidates");
+    let ip = ratelimit::client_ip(&headers, peer, st.config.client_ip_header.as_deref());
     let who = auth::normalize_username(&form.username);
     let next = auth::safe_next(form.next.as_deref()).to_owned();
     // Checked before the (deliberately slow) password hash, so floods are cheap.

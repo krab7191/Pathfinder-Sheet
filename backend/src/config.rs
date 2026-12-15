@@ -13,6 +13,8 @@ pub struct Config {
     /// rate limiting). Unset: use the TCP peer address. Never trust a header
     /// the proxy doesn't overwrite. See docs/DECISIONS.md D22.
     pub client_ip_header: Option<String>,
+    /// Which build this is (the git commit), shown at `/version`. "dev" locally.
+    pub release: String,
 }
 
 /// The first user, created from deployment secrets when the users table is empty.
@@ -67,13 +69,27 @@ impl Config {
         let client_ip_header = get("CLIENT_IP_HEADER")
             .map(|h| h.trim().to_ascii_lowercase())
             .filter(|h| !h.is_empty());
+        let release = get("CHARSHEET_RELEASE")
+            .filter(|r| !r.trim().is_empty())
+            .unwrap_or_else(|| "dev".into());
         Ok(Self {
             database_url,
             static_dir,
             cookie_secure,
             bootstrap,
             client_ip_header,
+            release,
         })
+    }
+
+    /// Where to listen: `BIND` if set, else all interfaces on `PORT` (what
+    /// hosts like Render set), else localhost:8000 for development.
+    pub fn bind_address(get: impl Fn(&str) -> Option<String>) -> String {
+        match (get("BIND"), get("PORT")) {
+            (Some(bind), _) => bind,
+            (None, Some(port)) => format!("0.0.0.0:{port}"),
+            (None, None) => "127.0.0.1:8000".into(),
+        }
     }
 }
 
@@ -98,6 +114,36 @@ mod tests {
         assert!(c.cookie_secure);
         assert_eq!(c.bootstrap, None);
         assert_eq!(c.client_ip_header, None);
+        assert_eq!(c.release, "dev");
+    }
+
+    #[test]
+    fn release_comes_from_the_build() {
+        let c = cfg(&[("DATABASE_URL", "d"), ("CHARSHEET_RELEASE", "9c3d583")]).unwrap();
+        assert_eq!(c.release, "9c3d583");
+        let blank = cfg(&[("DATABASE_URL", "d"), ("CHARSHEET_RELEASE", " ")]).unwrap();
+        assert_eq!(blank.release, "dev");
+    }
+
+    #[test]
+    fn bind_address_prefers_bind_then_port() {
+        let lookup = |pairs: &'static [(&'static str, &'static str)]| {
+            move |k: &str| {
+                pairs
+                    .iter()
+                    .find(|(key, _)| *key == k)
+                    .map(|(_, v)| v.to_string())
+            }
+        };
+        assert_eq!(Config::bind_address(lookup(&[])), "127.0.0.1:8000");
+        assert_eq!(
+            Config::bind_address(lookup(&[("PORT", "10000")])),
+            "0.0.0.0:10000"
+        );
+        assert_eq!(
+            Config::bind_address(lookup(&[("PORT", "10000"), ("BIND", "127.0.0.1:9")])),
+            "127.0.0.1:9"
+        );
     }
 
     #[test]

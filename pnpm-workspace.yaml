@@ -6,3 +6,10 @@ packages:
 # as a side effect of `pnpm install`.
 onlyBuiltDependencies:
   - esbuild
+
+# Force patched versions of vulnerable transitive dependencies until the
+# packages that pull them in update (docs/RTM.md ISS-12). Dev-only: both come
+# from @stryker-mutator/core (mutation testing) and never reach production.
+overrides:
+  qs@<6.16.1: ^6.17.2
+  minimatch@>=7 <11.0.8: ^11.0.13

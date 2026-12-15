@@ -21,7 +21,8 @@ ARGS ?=
 	dev dev-api dev-web build run \
 	db-up db-test-up db-psql db-logs db-reset \
 	test test-rust test-web coverage coverage-rust coverage-web e2e \
-	lint fmt fmt-check clippy web-lint web-check audit check ci \
+	lint fmt fmt-check clippy web-lint web-check audit secrets check ci \
+	image image-smoke \
 	mutants mutants-rust mutants-web \
 	hash-password down clean distclean
 
@@ -130,9 +131,26 @@ audit: ## Supply chain: known vulnerabilities, licenses, sources
 	@$(CARGO) deny check
 	@pnpm audit
 
-check: lint coverage e2e audit ## Everything CI runs. Do this before pushing.
+GITLEAKS := docker run --rm -v "$(CURDIR):/repo:ro" -e GIT_CONFIG_COUNT=1 \
+	-e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' ghcr.io/gitleaks/gitleaks:v8.30.0
+
+secrets: ## Secret scan of the whole git history, exactly as CI runs it
+	@$(GITLEAKS) git /repo --config /repo/.gitleaks.toml \
+		--gitleaks-ignore-path /repo/.gitleaksignore --redact --no-banner
+
+check: lint secrets audit coverage e2e image-smoke ## Everything CI runs, same order. Run before saying "done".
 
 ci: check
+
+##@ Release
+
+RELEASE ?= local
+
+image: ## Build the production image (pfchar:local), as CI does
+	@docker build --platform linux/amd64 --build-arg RELEASE=$(RELEASE) -t pfchar:local .
+
+image-smoke: image db-test-up ## Build the image, run it against the test DB, smoke-test it, remove it
+	@$(WITH_ENV) scripts/smoke-image.sh pfchar:local $(RELEASE)
 
 ##@ Mutation testing (local only, slow: run every week or two, never in CI)
 

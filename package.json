@@ -3,10 +3,10 @@
 	"private": true,
 	"description": "Workspace root. Use `make help` for every command; npm scripts are not the interface.",
 	"license": "MIT",
-	"packageManager": "pnpm@10.32.1",
+	"packageManager": "pnpm@10.34.10",
 	"engines": {
 		"node": ">=24",
-		"pnpm": ">=10.32"
+		"pnpm": ">=10.34"
 	},
 	"devDependencies": {
 		"concurrently": "^10.1.0",

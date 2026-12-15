@@ -26,6 +26,7 @@ pub fn config(static_dir: &TempDir, cookie_secure: bool) -> Config {
         cookie_secure,
         bootstrap: None,
         client_ip_header: None,
+        release: "test-release".into(),
     }
 }
 
