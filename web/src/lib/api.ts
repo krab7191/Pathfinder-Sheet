@@ -113,3 +113,51 @@ export function adminApi(fetchFn: typeof fetch = fetch): AdminApi {
 		remove: (id) => request('DELETE', `${users}/${id}`, undefined, fetchFn)
 	};
 }
+
+/** A character in the owner's list (no sheet data). */
+export type CharacterSummary = {
+	id: string;
+	name: string;
+	race: string;
+	level: string;
+	revision: number;
+	/** UTC, RFC 3339. */
+	updated_at: string;
+};
+
+/** The sheet document. Its shape is owned by `#lib/rules` (D27). */
+export type SheetData = Record<string, unknown>;
+
+/** A whole character: the sheet plus its metadata. */
+export type Character = {
+	id: string;
+	name: string;
+	data: SheetData;
+	/** Bumped by every save; a save must name the revision it edited. */
+	revision: number;
+	created_at: string;
+	updated_at: string;
+};
+
+/** The signed-in user's own characters. Nobody else's are reachable (D26). */
+export type CharactersApi = {
+	list: () => Promise<CharacterSummary[]>;
+	/** A blank sheet, or an imported one. */
+	create: (data?: SheetData) => Promise<Character>;
+	get: (id: string) => Promise<Character>;
+	/** Fails with status 409 if someone saved since `revision`. */
+	save: (id: string, revision: number, data: SheetData) => Promise<Character>;
+	remove: (id: string) => Promise<void>;
+};
+
+export function charactersApi(fetchFn: typeof fetch = fetch): CharactersApi {
+	const base = '/api/v1/characters';
+	const one = (id: string) => `${base}/${encodeURIComponent(id)}`;
+	return {
+		list: () => request('GET', base, undefined, fetchFn),
+		create: (data) => request('POST', base, data === undefined ? {} : { data }, fetchFn),
+		get: (id) => request('GET', one(id), undefined, fetchFn),
+		save: (id, revision, data) => request('PUT', one(id), { revision, data }, fetchFn),
+		remove: (id) => request('DELETE', one(id), undefined, fetchFn)
+	};
+}

@@ -346,3 +346,63 @@ disable/enable, make admin/user, remove.
 
 ## Open items
 Moved to [RTM.md](RTM.md), which tracks every open requirement and issue.
+
+## D26 — Characters: one JSON sheet per row, two walls of isolation (2026-12-15)
+- `characters(id UUID, owner_id, data JSONB, name, revision, created_at, updated_at)`.
+  The sheet is one JSON document, so imports keep every field (D9) and homebrew
+  needs no migration (DATA-2). `name` is a generated column derived from
+  `data.name` (trimmed, ≤100 chars, default "Unnamed character").
+- **Wall 1:** every query filters `owner_id` from the session; the request can
+  never name an owner (`deny_unknown_fields`). Anything not yours, existing or
+  not, and malformed ids, are the same 404 `{"error":"Not found."}`. Admins get
+  no access either (SEC-13).
+- **Wall 2 (row-level security):** character queries run in a transaction that
+  sets `charsheet.user_id` and `SET LOCAL ROLE charsheet_owner_scoped`, a role
+  with no special privileges (not superuser, no BYPASSRLS, no login). So the
+  policy applies even though the local Docker user is a superuser and hosted
+  roles may bypass RLS. `FORCE ROW LEVEL SECURITY` also covers the table owner;
+  with no user set, the scoped role sees nothing. Tests run deliberately careless
+  queries (no `WHERE`) as that role and prove they only reach the owner's rows.
+- **Random UUIDs** (SEC-15). **Optimistic concurrency:** a save names the
+  revision it edited; a stale save is a 409 with "Reload to get the latest
+  version", never a silent overwrite (two tabs, phone and laptop).
+- Limits: 256 KB per request, 200 characters per account (free 0.5 GB database).
+- Imports drop the old site's storage keys (`_id`, `__v`, `user`, `$resolved`,
+  `$promise`), so an import can't carry someone else's identity.
+
+## D27 — Rules engine: the sheet calculates, the player chooses (2026-12-15)
+Owner's requirement: interface tightly with the Pathfinder 1e rules; assume
+nothing; calculate and fill in everything the rules determine, so the player
+does as little by hand as possible; rules text in tooltips and helper text so
+nobody has to flip to another tab.
+- **Inputs vs derived.** The sheet stores only what the player decides or the
+  table rolls: ability scores (rolled/bought), race, classes and levels (with
+  favoured-class choices), HP rolls, skill ranks, feats, traits, gear and what's
+  equipped, active effects (spells, conditions, buffs), spells known/prepared.
+  Everything the rules determine is computed, never typed: ability modifiers,
+  BAB, saves, HP, AC/touch/flat-footed, CMB/CMD, initiative, attack and damage
+  lines, skill totals (class skill +3, armour check penalty, size), carrying
+  capacity and load, spells per day and save DCs, skill ranks available.
+- **Every number explains itself:** hover/tap shows its breakdown (each
+  contribution, its bonus type and source) and the governing rule text.
+- **Stacking follows the Core Rulebook:** bonuses of the same type don't stack
+  (highest applies), except dodge, untyped and circumstance (from different
+  sources); penalties stack. Implemented once, in one module, and tested with
+  worked examples from the rulebook.
+- **No silent overrides.** Anything the engine can't know (a GM ruling, an
+  unusual item) is entered as a named, typed adjustment that shows up in the
+  breakdown, not by overwriting a total.
+- **Pure TypeScript module** (`web/src/lib/rules/`), no UI and no I/O, 100%
+  covered and mutation-tested. Each rule cites its source (book + page or PRD
+  section) in a comment, and its tests use the book's own examples.
+- **Rules data and text** come from Open Game Content only. Source of truth:
+  Archives of Nethys (aonprd.com), Paizo's licensed reference, which holds only
+  official content; every encoded rule cites its page. d20pfsrd.com's
+  spreadsheets may be used for bulk data, filtered to Paizo sources only (it
+  also republishes third-party content, which is excluded). The app
+  ships the OGL 1.0a text and Section 15 notices for every source used, and no
+  Product Identity. Scope grows in order: Core Rulebook races, classes, skills,
+  feats, equipment, spells; then other books on request.
+- Character data gets `"schema": 2`. Old free-text sheets (and imports from the
+  old site) are migrated into inputs where they map cleanly; anything that
+  doesn't is kept and shown as notes, never dropped (DATA-3).

@@ -1,0 +1,134 @@
+/**
+ * Ability scores and modifiers (RTM RULES-3). Open Game Content; sources:
+ *  - Modifier table: Core Rulebook pg. 17, "Ability Modifiers and Bonus Spells"
+ *    (score 1 → –5, 10–11 → +0, 12–13 → +1, 18–19 → +4).
+ *  - Damage, penalties, drain: Core Rulebook pg. 555,
+ *    https://aonprd.com/Rules.aspx?Name=Ability%20Score%20Damage,%20Penalty,%20and%20Drain&Category=Special%20Abilities
+ */
+import { combine, type Applied, type Ignored } from './stacking';
+import { RACES } from './races';
+import { ABILITY_NAMES, type Ability, type Sheet } from './sheet';
+
+export const ABILITY_RULES_URL =
+	'https://aonprd.com/Rules.aspx?Name=Ability%20Score%20Damage,%20Penalty,%20and%20Drain&Category=Special%20Abilities';
+
+/** One line in a number's breakdown. */
+export type Part = {
+	label: string;
+	value: number;
+	applied: boolean;
+	/** Why it doesn't count, when it doesn't. */
+	reason?: string;
+};
+
+/** A calculated number and how it was reached. */
+export type Derived = { value: number; parts: Part[] };
+
+/** Core Rulebook table: every 2 points above 10 is +1, every 2 below is –1. */
+export function abilityModifier(score: number): number {
+	return Math.floor((score - 10) / 2);
+}
+
+export type AbilityState =
+	| 'normal'
+	/** "immediately fall unconscious until the damage is less than your ability score" */
+	| 'unconscious'
+	/** Constitution damage ≥ Constitution score: "you die". */
+	| 'dead';
+
+export type AbilityResult = {
+	ability: Ability;
+	/** `null` until the player enters a base score. */
+	score: Derived | null;
+	/** The modifier every check and statistic uses (after damage and penalties). */
+	modifier: Derived | null;
+	state: AbilityState;
+};
+
+const fromStacking = (p: Applied | Ignored): Part =>
+	p.applied
+		? { label: `${p.source} (${p.type})`, value: p.value, applied: true }
+		: { label: `${p.source} (${p.type})`, value: p.value, applied: false, reason: p.reason };
+
+/** Racial adjustment for this ability, if the sheet's race gives one. */
+function racial(sheet: Sheet, ability: Ability): Part | null {
+	if (!sheet.race) return null;
+	const race = RACES[sheet.race];
+	const fixed = (race.abilities as Partial<Record<Ability, number>>)[ability];
+	if (fixed) return { label: `${race.name} racial trait`, value: fixed, applied: true };
+	if (race.chooseOneAbility && sheet.raceAbility === ability)
+		return { label: `${race.name}: +2 to one ability score`, value: 2, applied: true };
+	return null;
+}
+
+export function deriveAbility(sheet: Sheet, ability: Ability): AbilityResult {
+	const input = sheet.abilities[ability];
+	if (input.base === null) return { ability, score: null, modifier: null, state: 'normal' };
+
+	const parts: Part[] = [{ label: 'Base score', value: input.base, applied: true }];
+	const race = racial(sheet, ability);
+	if (race) parts.push(race);
+	const effects = combine(
+		sheet.effects
+			.filter((e) => e.active)
+			.flatMap((e) =>
+				e.modifiers
+					.filter((m) => m.target === `ability.${ability}`)
+					.map((m) => ({ value: m.value, type: m.type, source: e.name || 'Unnamed effect' }))
+			)
+	);
+	parts.push(...effects.parts.map(fromStacking));
+	// Drain "actually reduces the relevant ability score".
+	if (input.drain) parts.push({ label: 'Ability drain', value: -input.drain, applied: true });
+	const scoreValue = parts.filter((p) => p.applied).reduce((sum, p) => sum + p.value, 0);
+	const score: Derived = { value: scoreValue, parts };
+
+	// Damage "does not actually reduce an ability"; "For every 2 points of damage
+	// you take to a single ability, apply a –1 penalty". Temporary penalties
+	// "function just like ability damage", so the points are counted together.
+	const modParts: Part[] = [
+		{
+			label: `${ABILITY_NAMES[ability]} ${scoreValue}`,
+			value: abilityModifier(scoreValue),
+			applied: true
+		}
+	];
+	// "Penalties cannot decrease your ability score to less than 1."
+	const penalty = Math.min(input.penalty, Math.max(0, scoreValue - 1 - input.damage));
+	const lost = input.damage + penalty;
+	if (lost >= 2) {
+		const label =
+			input.damage && penalty
+				? `${input.damage} damage + ${penalty} penalty`
+				: input.damage
+					? `${input.damage} ability damage`
+					: `${penalty} ability penalty`;
+		modParts.push({ label, value: -Math.floor(lost / 2), applied: true });
+	}
+	const modifier: Derived = {
+		value: modParts.reduce((sum, p) => sum + p.value, 0),
+		parts: modParts
+	};
+
+	// Only damage (not penalties: they "cannot cause you to fall unconscious or die").
+	let state: AbilityState = 'normal';
+	if (input.damage > 0 && input.damage >= scoreValue)
+		state = ability === 'con' ? 'dead' : 'unconscious';
+	return { ability, score, modifier, state };
+}
+
+export function deriveAbilities(sheet: Sheet): Record<Ability, AbilityResult> {
+	return {
+		str: deriveAbility(sheet, 'str'),
+		dex: deriveAbility(sheet, 'dex'),
+		con: deriveAbility(sheet, 'con'),
+		int: deriveAbility(sheet, 'int'),
+		wis: deriveAbility(sheet, 'wis'),
+		cha: deriveAbility(sheet, 'cha')
+	};
+}
+
+/** "+2", "0", "–1": how modifiers are written in the books. */
+export function signed(n: number): string {
+	return n > 0 ? `+${n}` : n < 0 ? `–${-n}` : '0';
+}

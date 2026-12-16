@@ -54,11 +54,11 @@ Related: [DECISIONS.md](DECISIONS.md) (why), [upstream-review.md](upstream-revie
 | AUTH-20 | Decided (D24): TOTP from any authenticator app + one-time recovery codes | UR 2026-12-15 | n/a | n/a | ⬜ next |
 | AUTH-21 | Decided (D24): self-service recovery only for users with 2FA, needing a passkey or a recovery code (not the authenticator code alone); everyone else gets an admin reset | UR 2026-12-15 | n/a | n/a | ⬜ next |
 | AUTH-22 | Any password change or reset ends all the user's other sessions | UR 2026-12-15 | `store.rs` `set_password` (transaction), `set_enabled` | `admin.rs::resetting_a_password_signs_them_out_everywhere` | ✅ for admin resets; self-service changes will reuse it |
-| SEC-12 | **Ownership is absolute.** Every character belongs to exactly one user, set by the server from the session at creation (never from the request body). Every read, update, delete, list, export and import is scoped `WHERE owner_id = <session user>` in the query itself, not checked afterwards. Someone else's character is indistinguishable from a nonexistent one (404, same body, same timing). No endpoint lists other users or their characters. | UR 2026-12-15 ("unlike the old app"), REV §4 | n/a | n/a | ⬜ with the character API |
+| SEC-12 | **Ownership is absolute.** Every character belongs to exactly one user, set by the server from the session at creation (never from the request body). Every read, update, delete, list, export and import is scoped `WHERE owner_id = <session user>` in the query itself, not checked afterwards. Someone else's character is indistinguishable from a nonexistent one (404, same body, same timing). No endpoint lists other users or their characters. | UR 2026-12-15 ("unlike the old app"), REV §4 | `characters.rs`, `store.rs` (owner from session) | `tests/characters.rs::bad_requests_are_explained` | ✅ (D26) |
 | SEC-13 | Roles are minimal: `user` (own characters only) and `admin` (manage accounts). **Admins get no access to other users' characters** either; account management never exposes sheet data | UR 2026-12-15 | `Role`; admin API returns accounts only (no sheet data, no hashes) | `admin.rs::admin_adds_a_user…` (no hash or password in list), `::admins_cannot_lock_themselves_out` | ✅ (re-check when the character API lands) |
-| SEC-14 | Isolation tested exhaustively: a generated test hits *every* character route as user B against user A's character (read, write, delete, list, export, guessed and sequential ids) and expects 404 with no side effects; new routes fail CI until added to it | UR 2026-12-15 | n/a | n/a | ⬜ |
-| SEC-15 | Character ids are random (UUID v4/v7), not sequential, so they can't be enumerated (defence in depth on top of SEC-12) | REV §4 | n/a | n/a | ⬜ |
-| SEC-16 | Postgres row-level security on character tables as a second wall: even a query that forgets `WHERE owner_id` returns nothing that isn't yours | mutation-testing gap review 2026-12-15 | n/a | n/a | ⬜ with the character API |
+| SEC-14 | Isolation tested exhaustively: a generated test hits *every* character route as user B against user A's character (read, write, delete, list, export, guessed and sequential ids) and expects 404 with no side effects; new routes fail CI until added to it | UR 2026-12-15 | n/a | `tests/characters.rs::nobody_else_can_reach_your_characters` (every route × other user, admin, unknown id) | ✅ (D26) |
+| SEC-15 | Character ids are random (UUID v4/v7), not sequential, so they can't be enumerated (defence in depth on top of SEC-12) | REV §4 | UUID `gen_random_uuid()` | `a_new_character_starts_blank_and_named` | ✅ (D26) |
+| SEC-16 | Postgres row-level security on character tables as a second wall: even a query that forgets `WHERE owner_id` returns nothing that isn't yours | mutation-testing gap review 2026-12-15 | `0003_characters.sql`, `Store::owned_by` | `row_level_security_hides_other_owners_even_without_a_where_clause` | ✅ (D26) |
 | SEC-17 | Automated attack scan (OWASP ZAP baseline) against the e2e server in CI: headers, cookies, common web flaws | gap review 2026-12-15 | n/a | n/a | 💡 |
 
 ## Security and privacy (SEC)
@@ -94,12 +94,33 @@ Related: [DECISIONS.md](DECISIONS.md) (why), [upstream-review.md](upstream-revie
 | ID | Requirement | Source | Implemented in | Verified by | Status |
 |---|---|---|---|---|---|
 | DATA-1 | Postgres via sqlx; migrations run automatically at startup | D5, D10 | `store.rs`, `backend/migrations/` | `api.rs::prepare_*` | ✅ |
-| DATA-2 | Character model supports homebrew: custom skills, resources, lists | forks survey §4, #131, #57 | n/a | n/a | ⬜ |
+| DATA-2 | Character model supports homebrew: custom skills, resources, lists | forks survey §4, #131, #57 | `characters` table, `characters.rs` | `tests/characters.rs` | ✅ storage (D26); rules-aware sheet model in RULES-* |
 | DATA-3 | JSON import that keeps every field | D9, #63 | n/a | n/a | ⬜ |
 | DATA-4 | Users can export their own characters (backup) | D9 | n/a | n/a | ⬜ |
 | DATA-5 | Production database backups with a tested restore (Neon Free keeps only 6 h of history) | D20 | nightly `pg_dump` job in GitHub Actions | n/a | ⬜ |
 | MIG-1 | Harsko imported (source: statblock PDF, 2025-07-28) | UR | `fixtures/private/` (gitignored) | manual comparison with the PDF | ⬜ |
 | MIG-2 | Fetch Harsko's original JSON from the old site via the user's own character list | D9 | n/a | n/a | ⛔ ISS-1 |
+
+## Rules engine (RULES)
+
+Source: owner's requirement 2026-12-15 (D27): tight Pathfinder 1e rules, nothing assumed, everything calculated, rules text in tooltips.
+
+| ID | Requirement | Source | Implementation | Tests | Status |
+|---|---|---|---|---|---|
+| RULES-1 | The sheet stores only player choices; everything the rules determine is calculated | UR 2026-12-15, D27 | `rules/sheet.ts` (inputs only), `SheetEditor.svelte` | `sheet.spec.ts`, `SheetEditor.svelte.spec.ts`, `e2e/characters.e2e.ts` | 🚧 identity, race, ability scores; more sections follow |
+| RULES-2 | Bonus stacking per the Core Rulebook (same type: highest; dodge, untyped, circumstance stack; penalties stack) | D27 | `rules/stacking.ts` | `stacking.spec.ts` (rulebook glossary cases) | ✅ |
+| RULES-3 | Abilities: score, modifier, temporary changes, damage and drain | D27 | `rules/abilities.ts` (modifier table; damage, penalty, drain per CRB pg. 555) | `abilities.spec.ts` | ✅ |
+| RULES-4 | Classes and levels (multiclass): BAB, base saves, hit dice and HP, skill ranks per level, class skills, favoured class bonus | D27 | n/a | n/a | ⬜ |
+| RULES-5 | Core races: ability adjustments, size, speed, traits | D27 | `rules/races.ts` (checked against aonprd.com) | `abilities.spec.ts`, e2e | 🚧 ability adjustments, size, speed, languages; other racial traits next |
+| RULES-6 | Derived combat stats: AC / touch / flat-footed, CMB, CMD, initiative, attacks and damage, with size, armour and Dex caps | D27 | n/a | n/a | ⬜ |
+| RULES-7 | Skills: ranks, class skill bonus, ability, armour check penalty, size (Fly, Stealth), untrained use | D27 | n/a | n/a | ⬜ |
+| RULES-8 | Carrying capacity and load (affects speed, Dex cap and check penalty) | D27 | n/a | n/a | ⬜ |
+| RULES-9 | Spellcasting: spells per day (with bonus spells), DCs, caster level, known/prepared | D27 | n/a | n/a | ⬜ |
+| RULES-10 | Every number shows its breakdown and the governing rule text (tooltip / tap), accessible by keyboard and screen reader | UR 2026-12-15, UX-6 | `Breakdown.svelte` (native popover), `rules/text.ts` (verbatim quotes with source links) | `Breakdown.svelte.spec.ts`, e2e keyboard + axe with panel open | 🚧 ability scores and modifiers; every new number uses the same component |
+| RULES-11 | Feats, traits, conditions and buffs as typed effects that feed the calculations | D27 | n/a | n/a | ⬜ |
+| RULES-12 | Rules data and text are Open Game Content only; OGL 1.0a and Section 15 shipped; no Product Identity | D27 | n/a | n/a | ⬜ |
+| RULES-13 | Old free-text sheets and old-site imports migrate into inputs where they map; nothing is dropped | D27, DATA-3 | `readSheet` in `rules/sheet.ts` | `sheet.spec.ts` | 🚧 name, identity, race and ability scores map; everything else kept and shown under "From your old sheet" |
+| RULES-14 | All official Paizo Pathfinder 1e content, Core Rulebook first, then the other official books (APG, UM, UC, ACG, ARG, …); no third-party content. Every item tagged with its source book; each character chooses which books its table allows | UR 2026-12-15 | n/a | n/a | ⬜ |
 
 ## User experience (UX) and features (FEAT)
 
@@ -188,7 +209,7 @@ Done 2026-12-15: dev environment committed, branch ruleset, first green CI, `mak
 
 1. Manual password-manager check (AUTH-2); remove the admin bypass on the ruleset (CI-3).
 2. `make add-user` (AUTH-16), change own password (AUTH-17).
-3. Character data model (DATA-2) and API, owner-scoped by construction (SEC-7, SEC-12, SEC-14, SEC-15).
+3. Characters: storage, API, list, and the first sheet sections (identity, race, ability scores with breakdowns, autosave with conflict handling) are done. Next: classes and levels (RULES-4), then saves, HP, AC, CMB/CMD, initiative (RULES-6), skills (RULES-7), effects editor (RULES-11), each verified against aonprd.com before coding.
 4. Passkeys, TOTP 2FA + recovery codes, 2FA-gated recovery (AUTH-19…21, decided in D24). Lighthouse CI gate and compression (UX-6…8).
 5. JSON import (DATA-3), then Harsko (MIG-1).
 6. Dockerfile and Render + Neon deploy pipeline (OPS-5, OPS-1…3), backups (DATA-5), monitoring (OPS-4).
