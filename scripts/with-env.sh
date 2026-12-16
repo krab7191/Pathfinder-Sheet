@@ -29,6 +29,13 @@ load_env_file() {
 	done <"$file"
 }
 
+# .env holds the local defaults everything relies on. It is never committed, so a
+# fresh clone (or a checkout that removed the old tracked copy) has none.
+if [[ ! -f "$root/.env" && -z "${CHARSHEET_NO_DOTENV:-}" ]]; then
+	echo "with-env: no .env file. Run 'make setup' (or: cp .env.example .env)." >&2
+	exit 78
+fi
+
 load_env_file "$root/.env.local"
 load_env_file "$root/.env"
 
