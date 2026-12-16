@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ageHint, bodyHint, rollBlocker } from './identity';
+import { ageHint, bodyHint, rollRows } from './identity';
 import { blankSheet, type Sheet } from './sheet';
 
 function sheet(change: (s: Sheet) => void = () => {}): Sheet {
@@ -51,7 +51,7 @@ describe('height and weight hints', () => {
 	it('give the usual range, for the row the gender picks', () => {
 		const s = sheet((x) => (x.race = 'dwarf'));
 		expect(bodyHint(s, 'height').text).toBe('Usual for a dwarf: 3 ft. 9 in. to 4 ft. 5 in.');
-		s.identity.gender = 'Female';
+		s.identity.gender = 'female';
 		expect(bodyHint(s, 'weight')).toMatchObject({
 			text: 'Usual for a female dwarf: 134 lbs. to 176 lbs.',
 			problem: false,
@@ -63,11 +63,13 @@ describe('height and weight hints', () => {
 });
 
 describe('rolling height and weight', () => {
-	it('needs a race and a table row', () => {
-		expect(rollBlocker(sheet())).toBe('Choose a race to roll height and weight.');
+	it('needs a race; then the gender’s row, or both rows to choose from', () => {
+		expect(rollRows(sheet())).toEqual([]);
 		const s = sheet((x) => (x.race = 'elf'));
-		expect(rollBlocker(s)).toContain('enter Male or Female');
-		s.identity.gender = 'male';
-		expect(rollBlocker(s)).toBeNull();
+		expect(rollRows(s)).toEqual(['male', 'female']);
+		s.identity.gender = 'other';
+		expect(rollRows(s)).toEqual(['male', 'female']);
+		s.identity.gender = 'female';
+		expect(rollRows(s)).toEqual(['female']);
 	});
 });

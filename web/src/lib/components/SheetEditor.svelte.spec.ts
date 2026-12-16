@@ -5,7 +5,8 @@ import { ApiError, NotSignedInError, type Character, type CharactersApi } from '
 import type { Timers } from '#lib/saver.js';
 import { ABILITIES, ABILITY_NAMES, blankSheet, type Sheet } from '#lib/rules/sheet.js';
 import { RACES } from '#lib/rules/races.js';
-import { ALIGNMENTS } from '#lib/rules/vitals.js';
+import { ALIGNMENTS, GENDERS } from '#lib/rules/vitals.js';
+import { CLASSES, CLASS_IDS } from '#lib/rules/classes.js';
 import SheetEditor from './SheetEditor.svelte';
 
 const character = (data: unknown, revision = 3): Character => ({
@@ -133,13 +134,271 @@ describe('SheetEditor.svelte', () => {
 		await expect.poll(() => lastSaved(api)[2].identity.alignment).toBeNull();
 	});
 
-	it('the alignment list is the nine from the rulebook', async () => {
+	it('the alignment and gender lists match the rules data exactly', async () => {
 		await show(fakeApi());
-		const select = page.getByRole('combobox', { name: 'Alignment' }).element() as HTMLSelectElement;
-		expect(Array.from(select.options, (o) => o.text)).toEqual([
-			'Choose an alignment',
-			...Object.values(ALIGNMENTS)
+		const options = (name: string) =>
+			Array.from(
+				(page.getByRole('combobox', { name }).element() as HTMLSelectElement).options,
+				(o) => o.text
+			);
+		expect(options('Alignment')).toEqual(['Choose an alignment', ...Object.values(ALIGNMENTS)]);
+		expect(options('Gender')).toEqual(['Choose a gender', ...Object.values(GENDERS)]);
+	});
+
+	it('free-text fields have sensible length limits', async () => {
+		await show(fakeApi());
+		const limit = (name: string) =>
+			page.getByRole('textbox', { name }).element().getAttribute('maxlength');
+		expect(['Name', 'Player', 'Deity', 'Homeland', 'Hair', 'Eyes'].map(limit)).toEqual([
+			'100',
+			'60',
+			'60',
+			'60',
+			'30',
+			'30'
 		]);
+	});
+
+	describe('base scores and level-ups', () => {
+		const base = () => page.getByRole('spinbutton', { name: 'Strength base score' });
+
+		it('a base outside 3–18 is refused, explained, and not saved', async () => {
+			const api = fakeApi();
+			const { t } = await show(api);
+			for (const v of ['99', '2', '1.5']) {
+				await base().fill(v);
+				await expect
+					.element(base())
+					.toHaveAccessibleDescription('Strength: a base score is a whole number from 3 to 18.');
+				await expect.element(base()).toHaveAttribute('aria-invalid', 'true');
+			}
+			t.fire();
+			expect(api.save).not.toHaveBeenCalled();
+			await base().fill('18');
+			await expect.element(base()).toHaveAttribute('aria-invalid', 'false');
+			await expect.element(base()).not.toHaveAttribute('aria-describedby');
+			t.fire();
+			await expect.poll(() => lastSaved(api)[2].abilities.str.base).toBe(18);
+		});
+
+		it('a saved base outside the range (an old import) is flagged, not hidden', async () => {
+			const s = harsko();
+			s.abilities.con.base = 25;
+			await show(fakeApi(s));
+			const con = page.getByRole('spinbutton', { name: 'Constitution base score' });
+			await expect.element(con).toHaveAttribute('aria-invalid', 'true');
+			await expect.element(con).toHaveAccessibleDescription(/the saved base 25 is outside 3–18/);
+		});
+
+		it('level-up slots add to the score, past 18', async () => {
+			const s = harsko();
+			s.abilities.str.base = 18;
+			s.levels = Array.from({ length: 8 }, () => ({
+				class: 'fighter' as const,
+				hp: 5,
+				favored: null
+			}));
+			const api = fakeApi(s);
+			const { t } = await show(api);
+			const slot = (n: string) => page.getByRole('combobox', { name: `${n} level` });
+			const options = Array.from(
+				(slot('4th').element() as HTMLSelectElement).options,
+				(o) => o.text
+			);
+			expect(options).toEqual(['Not yet', ...ABILITIES.map((a) => ABILITY_NAMES[a])]);
+			await slot('4th').selectOptions('Strength');
+			await slot('8th').selectOptions('Strength');
+			const score = page.getByRole('button', { name: /^Strength score: 20\./ });
+			await score.click();
+			const panel = page.getByRole('dialog', { name: 'Strength score: 20' });
+			await expect
+				.element(panel.getByRole('rowheader', { name: 'Level-up increases (4th, 8th level)' }))
+				.toBeVisible();
+			await expect
+				.element(panel.getByRole('link', { name: 'Core Rulebook pg. 30, Table 3-1' }))
+				.toBeVisible();
+			await userEvent.keyboard('{Escape}');
+			t.fire();
+			await expect.poll(() => lastSaved(api)[2].levelUps).toEqual(['str', 'str', null, null, null]);
+			await slot('8th').selectOptions('Not yet');
+			t.fire();
+			await expect.poll(() => lastSaved(api)[2].levelUps[1]).toBeNull();
+		});
+	});
+
+	describe('classes and levels', () => {
+		const add = () => page.getByRole('button', { name: 'Add a level' });
+		const classOf = (n: string) => page.getByRole('combobox', { name: `${n} level class` });
+		const stat = (name: RegExp) => page.getByRole('button', { name });
+
+		it('level-up slots open only at the level that grants them', async () => {
+			await show(fakeApi());
+			const slot = page.getByRole('combobox', { name: '4th level' });
+			await expect.element(slot).toBeDisabled();
+			await expect.element(page.getByText('Add a level to see these.')).toBeVisible();
+			for (let i = 0; i < 4; i++) await add().click();
+			await expect.element(slot).toBeEnabled();
+			await expect.element(page.getByRole('combobox', { name: '8th level' })).toBeDisabled();
+		});
+
+		it('the class lists match the rules data exactly', async () => {
+			await show(fakeApi());
+			await add().click();
+			const names = ['Choose a class', ...CLASS_IDS.map((c) => CLASSES[c].name)];
+			const options = (name: string) =>
+				Array.from(
+					(page.getByRole('combobox', { name }).element() as HTMLSelectElement).options,
+					(o) => o.text
+				);
+			expect(options('1st level class')).toEqual(names);
+			expect(options('Favored class')).toEqual([
+				'Choose a favored class',
+				...CLASS_IDS.map((c) => CLASSES[c].name)
+			]);
+		});
+
+		it('builds a fighter 2 and calculates everything from the levels', async () => {
+			const s = harsko();
+			s.abilities.con.base = 14;
+			s.abilities.dex.base = 12;
+			s.abilities.wis.base = 10;
+			s.abilities.int.base = 10;
+			const api = fakeApi(s);
+			const { t } = await show(api, { random: () => 0.5 });
+			await add().click();
+			await classOf('1st').selectOptions('Fighter');
+			await expect.element(page.getByText('d10: 10 (maximum)')).toBeVisible();
+			await expect.element(stat(/^Hit points: 12\./)).toBeVisible();
+			await add().click();
+			// The next level starts as the same class.
+			await expect.element(classOf('2nd')).toHaveValue('Fighter');
+			await expect.element(page.getByText('Needs the Hit Die for 2nd level.')).toBeVisible();
+			const roll = page.getByRole('spinbutton', { name: '2nd level Hit Die roll' });
+			await roll.fill('11');
+			await expect
+				.element(roll)
+				.toHaveAccessibleDescription('2nd level: a d10 roll is a whole number from 1 to 10.');
+			await roll.fill('0');
+			await expect.element(roll).toHaveAttribute('aria-invalid', 'true');
+			await roll.fill('7');
+			await expect.element(roll).toHaveAttribute('aria-invalid', 'false');
+			// 10 + 7 + Con 2 × 2.
+			await expect.element(stat(/^Hit points: 21\./)).toBeVisible();
+			await expect.element(stat(/^Base attack bonus: \+2\./)).toBeVisible();
+			await expect.element(stat(/^Fortitude save: \+5\./)).toBeVisible();
+			await expect.element(stat(/^Reflex save: \+1\./)).toBeVisible();
+			await expect.element(stat(/^Will save: 0\./)).toBeVisible();
+			await expect.element(stat(/^Skill ranks: 4\./)).toBeVisible();
+			await stat(/^Fortitude save/).click();
+			await expect
+				.element(page.getByRole('rowheader', { name: 'Fighter 2 (good save)' }))
+				.toBeVisible();
+			await userEvent.keyboard('{Escape}');
+			t.fire();
+			await expect
+				.poll(() => lastSaved(api)[2].levels)
+				.toEqual([
+					{ class: 'fighter', hp: null, favored: null },
+					{ class: 'fighter', hp: 7, favored: null }
+				]);
+			await roll.fill('');
+			await expect
+				.element(page.getByRole('button', { name: 'Roll missing Hit Dice' }))
+				.toBeVisible();
+			await page.getByRole('button', { name: 'Roll missing Hit Dice' }).click();
+			await expect.element(roll).toHaveValue(6);
+		});
+
+		it('favored class levels choose +1 hit point or skill rank', async () => {
+			const s = harsko();
+			s.levels = [{ class: 'rogue', hp: null, favored: null }];
+			const api = fakeApi(s);
+			const { t } = await show(api);
+			const bonus = page.getByRole('combobox', { name: '1st level favored class bonus' });
+			await expect.element(bonus).not.toBeInTheDocument();
+			await page.getByRole('combobox', { name: 'Favored class' }).selectOptions('Rogue');
+			await bonus.selectOptions('+1 hit point');
+			await expect.element(stat(/^Hit points: 9\./)).toBeVisible();
+			await bonus.selectOptions('+1 skill rank');
+			await expect.element(stat(/^Skill ranks: 9\./)).toBeVisible();
+			t.fire();
+			await expect
+				.poll(() => lastSaved(api)[2])
+				.toMatchObject({
+					favoredClass: 'rogue',
+					levels: [{ class: 'rogue', hp: null, favored: 'skill' }]
+				});
+			await bonus.selectOptions('Choose a bonus');
+			t.fire();
+			await expect.poll(() => lastSaved(api)[2].levels[0].favored).toBeNull();
+			await page
+				.getByRole('combobox', { name: 'Favored class' })
+				.selectOptions('Choose a favored class');
+			await expect.element(bonus).not.toBeInTheDocument();
+		});
+
+		it('changing class drops a roll too big for the new Hit Die; removing levels works', async () => {
+			const s = harsko();
+			s.levels = [
+				{ class: 'barbarian', hp: null, favored: null },
+				{ class: 'barbarian', hp: 11, favored: null }
+			];
+			const api = fakeApi(s);
+			const { t } = await show(api);
+			await classOf('2nd').selectOptions('Barbarian');
+			await expect
+				.element(page.getByRole('spinbutton', { name: '2nd level Hit Die roll' }))
+				.toHaveValue(11);
+			await classOf('2nd').selectOptions('Wizard');
+			await expect
+				.element(page.getByRole('spinbutton', { name: '2nd level Hit Die roll' }))
+				.toHaveValue(null);
+			await classOf('2nd').selectOptions('Choose a class');
+			await expect.element(page.getByText('2nd level has no class yet.')).toBeVisible();
+			await expect.element(page.getByText('Every level needs a class.')).toBeVisible();
+			await page.getByRole('button', { name: 'Remove last level' }).click();
+			await page.getByRole('button', { name: 'Remove last level' }).click();
+			await expect
+				.element(page.getByText('No levels yet. Add 1st level to choose a class.'))
+				.toBeVisible();
+			await expect.element(page.getByRole('button', { name: 'Remove last level' })).toBeDisabled();
+			t.fire();
+			await expect.poll(() => lastSaved(api)[2].levels).toEqual([]);
+		});
+
+		it('a bad roll message goes away when its level is removed', async () => {
+			const s = harsko();
+			s.levels = [
+				{ class: 'wizard', hp: null, favored: null },
+				{ class: 'wizard', hp: null, favored: null }
+			];
+			await show(fakeApi(s));
+			await page.getByRole('spinbutton', { name: '2nd level Hit Die roll' }).fill('9');
+			await expect
+				.element(page.getByText('2nd level: a d6 roll is a whole number from 1 to 6.'))
+				.toBeVisible();
+			await page.getByRole('button', { name: 'Remove last level' }).click();
+			await expect
+				.element(page.getByText('2nd level: a d6 roll is a whole number from 1 to 6.'))
+				.not.toBeInTheDocument();
+		});
+
+		it('flags a class the alignment forbids, and stops at 20 levels', async () => {
+			const s = harsko();
+			s.identity.alignment = 'ce';
+			s.levels = Array.from({ length: 19 }, () => ({
+				class: 'paladin' as const,
+				hp: 6,
+				favored: null
+			}));
+			await show(fakeApi(s));
+			await expect
+				.element(page.getByRole('list', { name: 'Rules problems' }))
+				.toHaveTextContent('Paladins must be lawful good; this character is Chaotic Evil.');
+			await add().click();
+			await expect.element(add()).toBeDisabled();
+			await expect.element(page.getByTestId('level-20')).toBeVisible();
+		});
 	});
 
 	describe('age, height and weight', () => {
@@ -240,16 +499,35 @@ describe('SheetEditor.svelte', () => {
 			await expect.poll(() => lastSaved(api)[2].identity.weight).toBe(170);
 		});
 
+		it('without a gender row, either row can be rolled', async () => {
+			const api = fakeApi(dwarf());
+			const { t } = await show(api, { random: () => 0.9999 });
+			await page.getByRole('combobox', { name: 'Gender' }).selectOptions('Other');
+			await expect.element(rollButton()).not.toBeInTheDocument();
+			await expect
+				.element(page.getByText('Table 7-3 has a male and a female row: pick one.'))
+				.toBeVisible();
+			await page.getByRole('button', { name: 'Roll using the female row' }).click();
+			// Female dwarf, highest roll: 3 ft. 7 in. + 8 = 4 ft. 3 in.; 120 + 8 × 7.
+			await expect.element(feet()).toHaveValue(4);
+			await expect.element(inches()).toHaveValue(3);
+			await expect.element(weight()).toHaveValue(176);
+			await page.getByRole('button', { name: 'Roll using the male row' }).click();
+			await expect.element(weight()).toHaveValue(206);
+			t.fire();
+			await expect
+				.poll(() => lastSaved(api)[2].identity)
+				.toMatchObject({ gender: 'other', height: 53, weight: 206 });
+		});
+
 		it('rolls height and weight together once the table row is known', async () => {
 			const api = fakeApi(dwarf());
 			const { t } = await show(api, { random: () => 0 });
-			await expect.element(rollButton()).toBeDisabled();
+			await weight().fill('0');
+			await page.getByRole('combobox', { name: 'Gender' }).selectOptions('Male');
 			await expect
 				.element(rollButton())
-				.toHaveAccessibleDescription(/enter Male or Female as gender to roll/);
-			await weight().fill('0');
-			await page.getByRole('textbox', { name: 'Gender' }).fill('Male');
-			await expect.element(rollButton()).toBeEnabled();
+				.toHaveAccessibleDescription('One roll on Table 7-3 sets both.');
 			await rollButton().click();
 			await expect.element(feet()).toHaveValue(3);
 			await expect.element(inches()).toHaveValue(11);
@@ -258,7 +536,10 @@ describe('SheetEditor.svelte', () => {
 			t.fire();
 			await expect
 				.poll(() => lastSaved(api)[2].identity)
-				.toMatchObject({ gender: 'Male', height: 47, weight: 164 });
+				.toMatchObject({ gender: 'male', height: 47, weight: 164 });
+			await page.getByRole('combobox', { name: 'Gender' }).selectOptions('Choose a gender');
+			t.fire();
+			await expect.poll(() => lastSaved(api)[2].identity.gender).toBeNull();
 		});
 	});
 

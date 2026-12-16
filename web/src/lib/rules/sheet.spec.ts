@@ -13,14 +13,15 @@ describe('blankSheet', () => {
 			player: '',
 			deity: '',
 			homeland: '',
-			gender: '',
 			hair: '',
 			eyes: '',
 			alignment: null,
+			gender: null,
 			age: null,
 			height: null,
 			weight: null
 		});
+		expect(s.levelUps).toEqual([null, null, null, null, null]);
 		expect(s.legacy).toEqual({});
 	});
 });
@@ -52,6 +53,12 @@ describe('readSheet', () => {
 		s.race = 'half-orc';
 		s.raceAbility = 'str';
 		s.abilities.str = { base: 17, damage: 1, penalty: 2, drain: 3 };
+		s.levelUps = ['str', 'str', null, 'con', null];
+		s.levels = [
+			{ class: 'fighter', hp: null, favored: 'hp' },
+			{ class: 'wizard', hp: 4, favored: null }
+		];
+		s.favoredClass = 'fighter';
 		s.effects = [
 			{
 				id: 'rage',
@@ -180,6 +187,42 @@ describe('readSheet', () => {
 		const s = readSheet({ race: 'Tiefling', abilities: { str: 10 } });
 		expect(s.race).toBeNull();
 		expect(s.legacy).toEqual({ race: 'Tiefling' });
+	});
+
+	it('level-up slots are always five, holding abilities or nothing', () => {
+		expect(readSheet({ schema: 2, levelUps: ['str', 'luck', 3] }).levelUps).toEqual([
+			'str',
+			null,
+			null,
+			null,
+			null
+		]);
+		expect(
+			readSheet({ schema: 2, levelUps: ['dex', 'dex', 'dex', 'dex', 'dex', 'dex'] }).levelUps
+		).toEqual(['dex', 'dex', 'dex', 'dex', 'dex']);
+		expect(readSheet({ schema: 2, levelUps: 'str' }).levelUps).toHaveLength(5);
+	});
+
+	it('levels are repaired, never more than 20', () => {
+		const s = readSheet({
+			schema: 2,
+			favoredClass: 'gunslinger',
+			levels: [
+				'junk',
+				{ class: 'rogue', hp: '6', favored: 'skill' },
+				{ class: 'witch', hp: 0, favored: 'gold' },
+				...Array.from({ length: 30 }, () => ({ class: 'monk', hp: 3 }))
+			]
+		});
+		expect(s.favoredClass).toBeNull();
+		expect(s.levels).toHaveLength(20);
+		expect(s.levels.slice(0, 4)).toEqual([
+			{ class: null, hp: null, favored: null },
+			{ class: 'rogue', hp: 6, favored: 'skill' },
+			{ class: null, hp: null, favored: null },
+			{ class: 'monk', hp: 3, favored: null }
+		]);
+		expect(readSheet({ schema: 2, levels: 'many' }).levels).toEqual([]);
 	});
 
 	it('a current sheet with parts missing fills them in', () => {

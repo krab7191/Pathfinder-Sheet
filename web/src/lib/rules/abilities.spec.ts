@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { abilityModifier, deriveAbilities, deriveAbility, signed } from './abilities';
+import {
+	abilityModifier,
+	baseInRange,
+	deriveAbilities,
+	deriveAbility,
+	scoreRules,
+	signed
+} from './abilities';
+import { RULES } from './text';
 import { RACES, isRaceId, raceFromText } from './races';
 import { blankSheet, type Sheet } from './sheet';
 
@@ -194,6 +202,82 @@ describe('deriveAbility', () => {
 		expect(r.score?.value).toBe(11);
 		expect(r.score?.parts[1]).toEqual({ label: 'Ability drain', value: -3, applied: true });
 		expect(r.modifier?.value).toBe(0);
+	});
+
+	describe('base scores and level-up increases (Core Rulebook pg. 15, 30)', () => {
+		it('a base is what creation can produce: 3 to 18', () => {
+			expect([2, 3, 18, 19].map(baseInRange)).toEqual([false, true, true, false]);
+		});
+
+		it('each level-up slot adds +1 to its ability, so scores can pass 18', () => {
+			const s = sheetWith((x) => {
+				x.abilities.str.base = 18;
+				x.levelUps = ['str', 'dex', 'str', null, null];
+				x.levels = Array.from({ length: 12 }, () => ({ class: 'fighter', hp: 5, favored: null }));
+			});
+			expect(deriveAbility(s, 'str').score).toEqual({
+				value: 20,
+				parts: [
+					{ label: 'Base score', value: 18, applied: true },
+					{ label: 'Level-up increases (4th, 12th level)', value: 2, applied: true }
+				]
+			});
+			s.abilities.dex.base = 10;
+			expect(deriveAbility(s, 'dex').score?.parts[1]).toEqual({
+				label: 'Level-up increase (8th level)',
+				value: 1,
+				applied: true
+			});
+		});
+
+		it('increases count only once the character reaches that level', () => {
+			const s = sheetWith((x) => {
+				x.abilities.str.base = 10;
+				x.levelUps = ['str', 'str', null, null, null];
+				x.levels = Array.from({ length: 7 }, () => ({ class: 'fighter', hp: 5, favored: null }));
+			});
+			expect(deriveAbility(s, 'str').score?.value).toBe(11);
+			s.levels.pop();
+			s.levels.pop();
+			s.levels.pop();
+			s.levels.pop();
+			expect(deriveAbility(s, 'str').score?.value).toBe(10);
+		});
+
+		it('a score explains itself with only the rules that changed it', () => {
+			const s = sheetWith((x) => (x.abilities.str.base = 12));
+			expect(scoreRules(s, 'str')).toEqual([RULES.generation]);
+			s.levelUps[0] = 'str';
+			expect(scoreRules(s, 'str')).toEqual([RULES.generation]); // not 4th level yet
+			s.levels = Array.from({ length: 4 }, () => ({ class: 'fighter', hp: 5, favored: null }));
+			s.race = 'human';
+			s.identity.age = 40;
+			s.abilities.str.drain = 1;
+			s.effects = [
+				{
+					id: 'a',
+					name: 'Off',
+					active: false,
+					modifiers: [{ target: 'ability.str', type: 'morale', value: 2 }]
+				},
+				{
+					id: 'b',
+					name: 'Other',
+					active: true,
+					modifiers: [{ target: 'ability.dex', type: 'morale', value: 2 }]
+				}
+			];
+			expect(scoreRules(s, 'str')).toEqual([
+				RULES.generation,
+				RULES.levelUp,
+				RULES.aging,
+				RULES.abilityDamage
+			]);
+			s.effects[0].active = true;
+			expect(scoreRules(s, 'str')).toContain(RULES.stacking);
+			s.identity.age = 20;
+			expect(scoreRules(s, 'str')).not.toContain(RULES.aging);
+		});
 	});
 
 	describe('aging (Core Rulebook pg. 168, Table 7-2)', () => {

@@ -16,7 +16,8 @@ import {
 	bodyIssue,
 	bodyRange,
 	feetAndInches,
-	sexFromGender
+	sexFromGender,
+	type Sex
 } from './vitals';
 import { signed } from './abilities';
 
@@ -71,10 +72,12 @@ export function bodyHint(sheet: Sheet, what: 'height' | 'weight'): Hint {
 	return { ...base, text: `Usual for a ${who}: ${show(r.min)} to ${show(r.max)}` };
 }
 
-/** Why height and weight can't be rolled yet, or null when they can. */
-export function rollBlocker(sheet: Sheet): string | null {
-	if (!sheet.race) return 'Choose a race to roll height and weight.';
-	if (!sexFromGender(sheet.identity.gender))
-		return 'Table 7-3 has male and female rows: enter Male or Female as gender to roll.';
-	return null;
+/**
+ * Which Table 7-3 rows the player can roll on: the one their gender picks, or
+ * both to choose from (Other, or not set). None until a race is chosen.
+ */
+export function rollRows(sheet: Sheet): Sex[] {
+	if (!sheet.race) return [];
+	const sex = sexFromGender(sheet.identity.gender);
+	return sex ? [sex] : ['male', 'female'];
 }

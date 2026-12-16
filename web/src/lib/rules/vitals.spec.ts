@@ -15,6 +15,7 @@ import {
 	parseHeight,
 	parseWeight,
 	rollBody,
+	genderFromText,
 	sexFromGender
 } from './vitals';
 import { RACES } from './races';
@@ -109,23 +110,35 @@ describe('height and weight (Table 7-3)', () => {
 		expect(bodyRange('elf', null, 'weight')).toEqual({ min: 96, max: 148 });
 	});
 
-	it('reads the row from gender only when it is clear', () => {
-		expect(['Male', ' m ', 'man', 'boy'].map(sexFromGender)).toEqual(Array(4).fill('male'));
-		expect(['FEMALE', 'f', 'woman', 'girl'].map(sexFromGender)).toEqual(Array(4).fill('female'));
-		expect(['', 'nonbinary', 'it'].map(sexFromGender)).toEqual([null, null, null]);
+	it('reads genders typed on old sheets only when they are clear', () => {
+		expect(['Male', ' m ', 'man', 'boy'].map(genderFromText)).toEqual(Array(4).fill('male'));
+		expect(['FEMALE', 'f', 'woman', 'girl'].map(genderFromText)).toEqual(Array(4).fill('female'));
+		expect(['Other', 'nonbinary', 'Non-binary', 'enby'].map(genderFromText)).toEqual(
+			Array(4).fill('other')
+		);
+		expect(['', 'Penis', 7, null].map(genderFromText)).toEqual(Array(4).fill(null));
+	});
+
+	it('only Male and Female pick a table row', () => {
+		expect(['male', 'female', 'other', null].map((g) => sexFromGender(g as never))).toEqual([
+			'male',
+			'female',
+			null,
+			null
+		]);
 	});
 
 	it('flags values outside the table', () => {
-		expect(bodyIssue(null, '', '', 'height', 10)).toBeNull();
+		expect(bodyIssue(null, '', null, 'height', 10)).toBeNull();
 		expect(bodyIssue('dwarf', 'Dwarf', 'male', 'height', null)).toBeNull();
 		expect(bodyIssue('dwarf', 'Dwarf', 'male', 'height', 47)).toBeNull();
 		expect(bodyIssue('dwarf', 'Dwarf', 'male', 'height', 54)?.message).toBe(
 			'Outside the usual height for a male dwarf: 3 ft. 11 in. to 4 ft. 5 in.'
 		);
-		expect(bodyIssue('gnome', 'Gnome', '', 'weight', 10)?.message).toBe(
+		expect(bodyIssue('gnome', 'Gnome', 'other', 'weight', 10)?.message).toBe(
 			'Outside the usual weight for a gnome: 32 lbs. to 43 lbs.'
 		);
-		expect(bodyIssue('gnome', 'Gnome', '', 'weight', 10)?.source).toBe(
+		expect(bodyIssue('gnome', 'Gnome', null, 'weight', 10)?.source).toBe(
 			'Core Rulebook pg. 169, Table 7-3'
 		);
 	});

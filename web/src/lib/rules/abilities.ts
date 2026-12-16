@@ -7,8 +7,9 @@
  */
 import { combine, type Applied, type Ignored } from './stacking';
 import { RACES } from './races';
-import { ABILITY_NAMES, type Ability, type Sheet } from './sheet';
+import { ABILITY_NAMES, LEVEL_UP_LEVELS, type Ability, type Sheet } from './sheet';
 import { AGE_CATEGORY_NAMES, ageCategory, agingAdjustment } from './vitals';
+import { RULES, type RuleText } from './text';
 
 export const ABILITY_RULES_URL =
 	'https://aonprd.com/Rules.aspx?Name=Ability%20Score%20Damage,%20Penalty,%20and%20Drain&Category=Special%20Abilities';
@@ -24,6 +25,18 @@ export type Part = {
 
 /** A calculated number and how it was reached. */
 export type Derived = { value: number; parts: Part[] };
+
+/**
+ * Base scores come from character creation (Core Rulebook pg. 15): rolling gives
+ * 3–18, point buy 7–18, and "Racial modifiers ... are applied after the scores
+ * are generated." Level-up increases and items are added on top, not here.
+ */
+export const BASE_MIN = 3;
+export const BASE_MAX = 18;
+
+export function baseInRange(base: number): boolean {
+	return base >= BASE_MIN && base <= BASE_MAX;
+}
 
 /** Core Rulebook table: every 2 points above 10 is +1, every 2 below is –1. */
 export function abilityModifier(score: number): number {
@@ -62,6 +75,8 @@ function racial(sheet: Sheet, ability: Ability): Part | null {
 	return null;
 }
 
+const ordinal = (n: number) => `${n}th`;
+
 const sum = (parts: Part[]) => parts.filter((p) => p.applied).reduce((t, p) => t + p.value, 0);
 
 /**
@@ -85,6 +100,16 @@ export function deriveAbility(sheet: Sheet, ability: Ability): AbilityResult {
 	const parts: Part[] = [{ label: 'Base score', value: input.base, applied: true }];
 	const race = racial(sheet, ability);
 	if (race) parts.push(race);
+	// Only increases the character has reached count (one per 4 levels).
+	const levels = LEVEL_UP_LEVELS.filter(
+		(l, i) => sheet.levelUps[i] === ability && l <= sheet.levels.length
+	);
+	if (levels.length > 0)
+		parts.push({
+			label: `Level-up ${levels.length > 1 ? 'increases' : 'increase'} (${levels.map(ordinal).join(', ')} level)`,
+			value: levels.length,
+			applied: true
+		});
 	const effects = combine(
 		sheet.effects
 			.filter((e) => e.active)
@@ -134,6 +159,23 @@ export function deriveAbility(sheet: Sheet, ability: Ability): AbilityResult {
 	if (input.damage > 0 && input.damage >= scoreValue)
 		state = ability === 'con' ? 'dead' : 'unconscious';
 	return { ability, score, modifier, state };
+}
+
+/**
+ * The rules behind an ability score, in the order they apply: only those that
+ * actually changed it, so the explanation stays short.
+ */
+export function scoreRules(sheet: Sheet, ability: Ability): RuleText[] {
+	const rules: RuleText[] = [RULES.generation];
+	if (LEVEL_UP_LEVELS.some((l, i) => sheet.levelUps[i] === ability && l <= sheet.levels.length))
+		rules.push(RULES.levelUp);
+	const affects = sheet.effects.some(
+		(e) => e.active && e.modifiers.some((m) => m.target === `ability.${ability}`)
+	);
+	if (affects) rules.push(RULES.stacking);
+	if (agingPart(sheet, ability, BASE_MAX)) rules.push(RULES.aging);
+	if (sheet.abilities[ability].drain) rules.push(RULES.abilityDamage);
+	return rules;
 }
 
 export function deriveAbilities(sheet: Sheet): Record<Ability, AbilityResult> {

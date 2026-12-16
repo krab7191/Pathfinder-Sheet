@@ -70,9 +70,10 @@ test.describe('characters', () => {
 		await expect(age).toHaveAccessibleDescription(/Middle age/);
 		await expect(page.getByRole('button', { name: /^Strength score: 13\./ })).toBeVisible();
 
+		// No gender yet: either row of Table 7-3 can be rolled.
+		await expect(page.getByRole('button', { name: 'Roll using the female row' })).toBeVisible();
+		await page.getByRole('combobox', { name: 'Gender' }).selectOption('Female');
 		const roll = page.getByRole('button', { name: 'Roll height and weight' });
-		await expect(roll).toBeDisabled();
-		await page.getByRole('textbox', { name: 'Gender' }).fill('Female');
 		await roll.click();
 		// Female dwarf, Table 7-3: 3 ft. 9 in. to 4 ft. 3 in.
 		const feet = Number(await page.getByRole('spinbutton', { name: 'Height, feet' }).inputValue());
@@ -91,6 +92,29 @@ test.describe('characters', () => {
 		await expect(page.getByRole('combobox', { name: 'Alignment' })).toHaveValue('Lawful Good');
 		await expect(age).toHaveValue('130');
 		await expect(page.getByRole('button', { name: /^Strength score: 13\./ })).toBeVisible();
+	});
+
+	test('levels drive hit points, saves and attack', async ({ signedIn: page }) => {
+		await page.getByRole('button', { name: 'New character' }).click();
+		await page.getByRole('textbox', { name: 'Name' }).fill(uniqueName('Valeros'));
+		await page.getByRole('spinbutton', { name: 'Constitution base score' }).fill('14');
+		await page.getByRole('spinbutton', { name: 'Strength base score' }).fill('16');
+		await page.getByRole('combobox', { name: 'Favored class' }).selectOption('Fighter');
+		await page.getByRole('button', { name: 'Add a level' }).click();
+		await page.getByRole('combobox', { name: '1st level class' }).selectOption('Fighter');
+		await page.getByRole('button', { name: 'Add a level' }).click();
+		await page.getByRole('spinbutton', { name: '2nd level Hit Die roll' }).fill('6');
+		await page
+			.getByRole('combobox', { name: '2nd level favored class bonus' })
+			.selectOption('+1 hit point');
+		// 10 + 6 + Con +2 × 2 + favored 1.
+		await expect(page.getByRole('button', { name: /^Hit points: 21\./ })).toBeVisible();
+		await expect(page.getByRole('button', { name: /^Base attack bonus: \+2\./ })).toBeVisible();
+		await expect(page.getByRole('button', { name: /^Fortitude save: \+5\./ })).toBeVisible();
+		await expect(page.getByRole('status')).toHaveText('All changes saved');
+		await expectAccessible(page);
+		await page.reload();
+		await expect(page.getByRole('button', { name: /^Hit points: 21\./ })).toBeVisible();
 	});
 
 	test('deleting a character asks first', async ({ signedIn: page }) => {

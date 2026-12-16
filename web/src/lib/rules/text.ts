@@ -33,6 +33,48 @@ export const RULES = {
 		source: 'Core Rulebook pg. 555, Ability Score Damage, Penalty, and Drain',
 		url: 'https://aonprd.com/Rules.aspx?Name=Ability%20Score%20Damage,%20Penalty,%20and%20Drain&Category=Special%20Abilities'
 	},
+	generation: {
+		quotes: [
+			'Racial modifiers ... are applied after the scores are generated.',
+			'No score can be reduced below 7 or raised above 18 using this method.'
+		],
+		source: 'Core Rulebook pg. 15, Generating Ability Scores',
+		url: 'https://aonprd.com/Rules.aspx?Name=Generating%20Ability%20Scores&Category=Ability%20Scores'
+	},
+	levelUp: {
+		quotes: [
+			'Adding a level generally gives you … possibly a permanent +1 increase to one ability score of your choice…',
+			'Second, apply any ability score increases due to gaining a level.'
+		],
+		source: 'Core Rulebook pg. 30, Table 3-1',
+		url: 'https://aonprd.com/Rules.aspx?Name=Advancing%20Your%20Character&Category=Classes'
+	},
+	hitPoints: {
+		quotes: [
+			'A level 1 character begins with maximum hit points for its Hit Die roll.',
+			'…a character always gains at least 1 hit point each time he advances in level.',
+			'Whenever a character gains a level in his favored class, he receives either + 1 hit point or + 1 skill rank.'
+		],
+		source: 'Core Rulebook pg. 14, 16 and 31',
+		url: 'https://aonprd.com/Rules.aspx?ID=84'
+	},
+	saves: {
+		quotes: [
+			'Your saving throw modifier is: Base save bonus + ability modifier',
+			'…adds all of the hit points, base attack bonuses, and saving throw bonuses from a 1st-level wizard…'
+		],
+		source: 'Core Rulebook pg. 30 and 180',
+		url: 'https://aonprd.com/Rules.aspx?ID=88'
+	},
+	skillRanks: {
+		quotes: [
+			'Each level, your character gains a number of skill ranks dependent upon your class plus your Intelligence modifier.',
+			'…your character always gets at least 1 skill point per level.',
+			'Humans gain 1 additional skill rank at 1st level and 1 additional rank whenever they gain a level.'
+		],
+		source: 'Core Rulebook pg. 16, 27 and 86',
+		url: 'https://aonprd.com/Rules.aspx?ID=86'
+	},
 	aging: {
 		quotes: [
 			'At middle age, -1 to Str, Dex, and Con; +1 to Int, Wis, and Cha',

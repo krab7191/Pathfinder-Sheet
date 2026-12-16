@@ -152,12 +152,22 @@ export const BODIES: Record<RaceId, Record<Sex, BodyRow>> = {
 	halfling: { male: row(2, 8, 30, 4, 1), female: row(2, 6, 25, 4, 1) }
 };
 
-/** Which Table 7-3 row a gender entry points at, if it clearly names one. */
-export function sexFromGender(gender: string): Sex | null {
-	const g = gender.trim().toLowerCase();
+export const GENDERS = { male: 'Male', female: 'Female', other: 'Other' } as const;
+export type Gender = keyof typeof GENDERS;
+
+/** A gender as someone typed it on an old sheet; null if it isn't clearly one of these. */
+export function genderFromText(x: unknown): Gender | null {
+	if (typeof x !== 'string') return null;
+	const g = x.trim().toLowerCase();
 	if (['male', 'm', 'man', 'boy'].includes(g)) return 'male';
 	if (['female', 'f', 'woman', 'girl'].includes(g)) return 'female';
+	if (['other', 'nonbinary', 'non-binary', 'enby'].includes(g)) return 'other';
 	return null;
+}
+
+/** The Table 7-3 row a gender picks, if it picks one. */
+export function sexFromGender(gender: Gender | null): Sex | null {
+	return gender === 'male' || gender === 'female' ? gender : null;
 }
 
 export type Range = { min: number; max: number };
@@ -184,7 +194,7 @@ export function feetAndInches(inches: number): string {
 export function bodyIssue(
 	race: RaceId | null,
 	raceName: string,
-	gender: string,
+	gender: Gender | null,
 	what: 'height' | 'weight',
 	value: number | null
 ): Issue | null {

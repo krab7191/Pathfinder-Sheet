@@ -4,12 +4,22 @@
 	import { onDestroy, onMount } from 'svelte';
 	import { NotSignedInError, type CharactersApi } from '#lib/api.js';
 	import { Saver, type SaveStatus, type Timers } from '#lib/saver.js';
-	import { deriveAbilities, signed } from '#lib/rules/abilities.js';
+	import {
+		BASE_MAX,
+		BASE_MIN,
+		baseInRange,
+		deriveAbilities,
+		scoreRules,
+		signed
+	} from '#lib/rules/abilities.js';
 	import { RACES, raceFromText, type RaceId } from '#lib/rules/races.js';
 	import {
 		ABILITIES,
 		ABILITY_NAMES,
+		LEVEL_UP_LEVELS,
+		MAX_LEVEL,
 		readSheet,
+		type FavoredBonus,
 		wholeNumber,
 		type Ability,
 		type Sheet,
@@ -18,12 +28,15 @@
 	import {
 		ALIGNMENTS,
 		rollBody,
-		sexFromGender,
+		GENDERS,
 		type AlignmentId,
+		type Gender,
 		type Sex
 	} from '#lib/rules/vitals.js';
-	import { ageHint, bodyHint, rollBlocker, type Hint } from '#lib/rules/identity.js';
+	import { ageHint, bodyHint, rollRows, type Hint } from '#lib/rules/identity.js';
 	import { RULES } from '#lib/rules/text.js';
+	import { CLASSES, CLASS_IDS, type ClassId } from '#lib/rules/classes.js';
+	import { SAVE_NAMES, deriveLevels, ordinal } from '#lib/rules/levels.js';
 	import Breakdown from './Breakdown.svelte';
 
 	type Props = {
@@ -179,9 +192,17 @@
 		changed();
 	}
 
-	function roll() {
+	const getGenderName = () => (sheet?.identity.gender ? GENDERS[sheet.identity.gender] : '');
+
+	function setGender(name: string) {
+		const ids = Object.keys(GENDERS) as Gender[];
+		(sheet as Sheet).identity.gender = ids.find((g) => GENDERS[g] === name) ?? null;
+		changed();
+	}
+
+	function roll(sex: Sex) {
 		const s = sheet as Sheet;
-		const body = rollBody(s.race as RaceId, sexFromGender(s.identity.gender) as Sex, random);
+		const body = rollBody(s.race as RaceId, sex, random);
 		s.identity.height = body.height;
 		s.identity.weight = body.weight;
 		delete entryErrors.height;
@@ -193,9 +214,116 @@
 	const invalid = (f: Checked, h: Hint): 'true' | 'false' =>
 		f in entryErrors || h.problem ? 'true' : 'false';
 
-	function setBase(a: Ability, value: string) {
-		(sheet as Sheet).abilities[a].base = wholeNumber(value);
+	const getLevelUp = (i: number) => {
+		const a = (sheet as Sheet).levelUps[i];
+		return a ? ABILITY_NAMES[a] : '';
+	};
+
+	function setLevelUp(i: number, name: string) {
+		(sheet as Sheet).levelUps[i] = ABILITIES.find((a) => ABILITY_NAMES[a] === name) ?? null;
 		changed();
+	}
+
+	// ---- Classes and levels ----
+	const classFromName = (name: string): ClassId | null =>
+		CLASS_IDS.find((c) => CLASSES[c].name === name) ?? null;
+
+	const getFavored = () => (sheet?.favoredClass ? CLASSES[sheet.favoredClass].name : '');
+
+	function setFavored(name: string) {
+		(sheet as Sheet).favoredClass = classFromName(name);
+		changed();
+	}
+
+	function getLevelClass(i: number) {
+		const c = (sheet as Sheet).levels[i].class;
+		return c ? CLASSES[c].name : '';
+	}
+
+	function setLevelClass(i: number, name: string) {
+		const level = (sheet as Sheet).levels[i];
+		level.class = classFromName(name);
+		// A roll for a different Hit Die no longer fits.
+		if (level.class && level.hp !== null && level.hp > CLASSES[level.class].hitDie) level.hp = null;
+		changed();
+	}
+
+	function getFavoredBonus(i: number) {
+		const f = (sheet as Sheet).levels[i].favored;
+		return f === 'hp' ? '+1 hit point' : f === 'skill' ? '+1 skill rank' : '';
+	}
+
+	function setFavoredBonus(i: number, name: string) {
+		const value: FavoredBonus | null =
+			name === '+1 hit point' ? 'hp' : name === '+1 skill rank' ? 'skill' : null;
+		(sheet as Sheet).levels[i].favored = value;
+		changed();
+	}
+
+	/** Hit Die entries that can't be stored, per level index. */
+	let rollErrors = $state<Record<number, string>>({});
+
+	function setRoll(i: number, die: number, value: string) {
+		const t = value.trim();
+		const n = wholeNumber(t);
+		if (t !== '' && (n === null || n < 1 || n > die)) {
+			rollErrors[i] = `${ordinal(i + 1)} level: a d${die} roll is a whole number from 1 to ${die}.`;
+			return;
+		}
+		delete rollErrors[i];
+		(sheet as Sheet).levels[i].hp = n;
+		changed();
+	}
+
+	function addLevel() {
+		const s = sheet as Sheet;
+		const previous = s.levels.at(-1)?.class ?? null;
+		s.levels.push({ class: previous, hp: null, favored: null });
+		changed();
+	}
+
+	function removeLevel() {
+		const s = sheet as Sheet;
+		delete rollErrors[s.levels.length - 1];
+		s.levels.pop();
+		changed();
+	}
+
+	/** "roll for additional hit points" (pg. 30), for every level that hasn't been. */
+	function rollMissing() {
+		const s = sheet as Sheet;
+		s.levels.forEach((l, i) => {
+			if (i > 0 && l.class && l.hp === null) {
+				l.hp = 1 + Math.floor(random() * CLASSES[l.class].hitDie);
+				delete rollErrors[i];
+			}
+		});
+		changed();
+	}
+
+	/** Base score entries that can't be stored, per ability. */
+	let baseErrors = $state<Partial<Record<Ability, string>>>({});
+
+	function setBase(a: Ability, value: string) {
+		const t = value.trim();
+		const n = wholeNumber(t);
+		if (t !== '' && (n === null || !baseInRange(n))) {
+			baseErrors[a] =
+				`${ABILITY_NAMES[a]}: a base score is a whole number from ${BASE_MIN} to ${BASE_MAX}.`;
+			return;
+		}
+		delete baseErrors[a];
+		(sheet as Sheet).abilities[a].base = n;
+		changed();
+	}
+
+	/** What's wrong with an ability's base, typed or saved (an old import can hold 25). */
+	function baseProblem(s: Sheet, a: Ability): string | null {
+		const base = s.abilities[a].base;
+		if (baseErrors[a]) return baseErrors[a];
+		if (base !== null && !baseInRange(base))
+			return `${ABILITY_NAMES[a]}: the saved base ${base} is outside ${BASE_MIN}–${BASE_MAX}. If it includes race, levels or items, enter the score before those.`;
+		return null;
 	}
 
 	function setLoss(a: Ability, kind: 'damage' | 'penalty' | 'drain', value: string) {
@@ -238,10 +366,11 @@
 
 <svelte:window onbeforeunload={warnIfUnsaved} />
 
-{#snippet text(f: TextField, label: string)}
+{#snippet text(f: TextField, label: string, max: number)}
 	<label>
 		{`${label}`}
 		<input
+			maxlength={max}
 			value={(sheet as Sheet).identity[f]}
 			oninput={(e) => textField(f, e.currentTarget.value)}
 			autocomplete="off"
@@ -267,7 +396,8 @@
 	{@const age = ageHint(sheet)}
 	{@const height = bodyHint(sheet, 'height')}
 	{@const weight = bodyHint(sheet, 'weight')}
-	{@const blocker = rollBlocker(sheet)}
+	{@const rows = rollRows(sheet)}
+	{@const lv = deriveLevels(sheet, results)}
 	<header>
 		<h1>{sheet.name.trim() || 'Unnamed character'}</h1>
 		<p role="status" class="status" data-kind={status.kind}>{statusText(status)}</p>
@@ -283,9 +413,9 @@
 		<div class="grid">
 			<label>
 				Name
-				<input bind:value={sheet.name} oninput={changed} autocomplete="off" />
+				<input bind:value={sheet.name} oninput={changed} autocomplete="off" maxlength="100" />
 			</label>
-			{@render text('player', 'Player')}
+			{@render text('player', 'Player', 60)}
 			<label>
 				Alignment
 				<select bind:value={getAlignmentName, setAlignment}>
@@ -302,11 +432,20 @@
 					<option>Chaotic Evil</option>
 				</select>
 			</label>
-			{@render text('deity', 'Deity')}
-			{@render text('homeland', 'Homeland')}
-			{@render text('gender', 'Gender')}
-			{@render text('hair', 'Hair')}
-			{@render text('eyes', 'Eyes')}
+			{@render text('deity', 'Deity', 60)}
+			{@render text('homeland', 'Homeland', 60)}
+			<label>
+				Gender
+				<select bind:value={getGenderName, setGender}>
+					<!-- Static, like the race list; a test keeps it in step with GENDERS. -->
+					<option value="">Choose a gender</option>
+					<option>Male</option>
+					<option>Female</option>
+					<option>Other</option>
+				</select>
+			</label>
+			{@render text('hair', 'Hair', 30)}
+			{@render text('eyes', 'Eyes', 30)}
 		</div>
 	</section>
 
@@ -420,17 +559,21 @@
 			</div>
 		</div>
 		<p class="roll">
-			<button
-				type="button"
-				onclick={roll}
-				disabled={blocker !== null}
-				aria-describedby={fieldId('roll-hint')}
-			>
-				Roll height and weight
-			</button>
-			<span id={fieldId('roll-hint')} class="hint">
-				{`${blocker ?? 'One roll on Table 7-3 sets both.'}`}
-			</span>
+			{#if rows.length === 0}
+				<button type="button" disabled aria-describedby={fieldId('roll-hint')}>
+					Roll height and weight
+				</button>
+				<span id={fieldId('roll-hint')} class="hint">Choose a race to roll height and weight.</span>
+			{:else if rows.length === 1}
+				<button type="button" onclick={() => roll(rows[0])} aria-describedby={fieldId('roll-hint')}>
+					Roll height and weight
+				</button>
+				<span id={fieldId('roll-hint')} class="hint">One roll on Table 7-3 sets both.</span>
+			{:else}
+				<button type="button" onclick={() => roll('male')}>Roll using the male row</button>
+				<button type="button" onclick={() => roll('female')}>Roll using the female row</button>
+				<span class="hint">Table 7-3 has a male and a female row: pick one.</span>
+			{/if}
 		</p>
 	</section>
 
@@ -457,9 +600,11 @@
 								<input
 									type="number"
 									inputmode="numeric"
-									min="0"
-									max="99"
+									min={BASE_MIN}
+									max={BASE_MAX}
 									aria-label={`${ABILITY_NAMES[a]} base score`}
+									aria-invalid={baseProblem(sheet, a) ? 'true' : 'false'}
+									aria-describedby={baseProblem(sheet, a) ? fieldId(`${a}-base`) : undefined}
 									value={sheet.abilities[a].base ?? ''}
 									oninput={(e) => setBase(a, e.currentTarget.value)}
 								/>
@@ -469,7 +614,7 @@
 									<Breakdown
 										label={`${ABILITY_NAMES[a]} score`}
 										result={r.score}
-										rules={[RULES.abilityDamage, RULES.stacking]}
+										rules={scoreRules(sheet, a)}
 									/>
 								{:else}—{/if}
 							</td>
@@ -491,6 +636,51 @@
 				</tbody>
 			</table>
 		</div>
+		{#each ABILITIES as a (a)}
+			{@const problem = baseProblem(sheet, a)}
+			{#if problem}
+				<p class="hint" data-problem="true" id={fieldId(`${a}-base`)}>{problem}</p>
+			{/if}
+		{/each}
+		<p class="hint">
+			Base scores are what you rolled (3–18) or bought (7–18), before race. Race, age, levels and
+			items are added for you.
+			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- external rules page, not an app route -->
+			<a href={RULES.generation.url} target="_blank" rel="noopener noreferrer">
+				Core Rulebook pg. 15
+			</a>
+		</p>
+		<fieldset class="level-ups">
+			<legend>Level-up increases</legend>
+			<p class="hint">
+				+1 to one ability of your choice at 4th, 8th, 12th, 16th and 20th level. Each opens when the
+				character reaches that level.
+				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- external rules page, not an app route -->
+				<a href={RULES.levelUp.url} target="_blank" rel="noopener noreferrer">
+					Core Rulebook pg. 30
+				</a>
+			</p>
+			<div class="slots">
+				{#each LEVEL_UP_LEVELS as level, i (level)}
+					<label>
+						{`${level}th level`}
+						<select
+							bind:value={() => getLevelUp(i), (v) => setLevelUp(i, v)}
+							disabled={level > sheet.levels.length}
+						>
+							<!-- Static, like the other lists; a test keeps it in step with ABILITY_NAMES. -->
+							<option value="">Not yet</option>
+							<option>Strength</option>
+							<option>Dexterity</option>
+							<option>Constitution</option>
+							<option>Intelligence</option>
+							<option>Wisdom</option>
+							<option>Charisma</option>
+						</select>
+					</label>
+				{/each}
+			</div>
+		</fieldset>
 		<details>
 			<summary>Damage, penalties and drain</summary>
 			<div class="losses">
@@ -514,6 +704,189 @@
 				{/each}
 			</div>
 		</details>
+	</section>
+
+	<section aria-labelledby={fieldId('levels')}>
+		<h2 id={fieldId('levels')}>Classes and levels</h2>
+		<label class="favored">
+			Favored class
+			<select bind:value={getFavored, setFavored}>
+				<!-- Static, like the other lists; a test keeps it in step with CLASSES. -->
+				<option value="">Choose a favored class</option>
+				<option>Barbarian</option>
+				<option>Bard</option>
+				<option>Cleric</option>
+				<option>Druid</option>
+				<option>Fighter</option>
+				<option>Monk</option>
+				<option>Paladin</option>
+				<option>Ranger</option>
+				<option>Rogue</option>
+				<option>Sorcerer</option>
+				<option>Wizard</option>
+			</select>
+		</label>
+		<p class="hint">
+			Every level in your favored class gives +1 hit point or +1 skill rank.
+			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- external rules page, not an app route -->
+			<a href={RULES.hitPoints.url} target="_blank" rel="noopener noreferrer">
+				Core Rulebook pg. 31
+			</a>
+		</p>
+		{#if sheet.levels.length === 0}
+			<p>No levels yet. Add 1st level to choose a class.</p>
+		{:else}
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+			<div class="scroll" role="region" aria-label="Levels table" tabindex="0">
+				<table>
+					<thead>
+						<tr>
+							<th scope="col">Level</th>
+							<th scope="col">Class</th>
+							<th scope="col">Hit Die</th>
+							<th scope="col">Favored bonus</th>
+						</tr>
+					</thead>
+					<tbody>
+						{#each sheet.levels as level, i (i)}
+							{@const n = ordinal(i + 1)}
+							<tr data-testid={`level-${i + 1}`}>
+								<th scope="row">{n}</th>
+								<td>
+									<select
+										aria-label={`${n} level class`}
+										bind:value={() => getLevelClass(i), (v) => setLevelClass(i, v)}
+									>
+										<option value="">Choose a class</option>
+										<option>Barbarian</option>
+										<option>Bard</option>
+										<option>Cleric</option>
+										<option>Druid</option>
+										<option>Fighter</option>
+										<option>Monk</option>
+										<option>Paladin</option>
+										<option>Ranger</option>
+										<option>Rogue</option>
+										<option>Sorcerer</option>
+										<option>Wizard</option>
+									</select>
+								</td>
+								<td>
+									{#if !level.class}
+										—
+									{:else if i === 0}
+										{`d${CLASSES[level.class].hitDie}: ${CLASSES[level.class].hitDie} (maximum)`}
+									{:else}
+										{@const die = CLASSES[level.class].hitDie}
+										<label class="roll-entry">
+											{`d${die}`}
+											<input
+												type="number"
+												inputmode="numeric"
+												min="1"
+												max={die}
+												aria-label={`${n} level Hit Die roll`}
+												value={level.hp ?? ''}
+												aria-invalid={i in rollErrors ? 'true' : 'false'}
+												aria-describedby={i in rollErrors ? fieldId(`roll-${i}`) : undefined}
+												oninput={(e) => setRoll(i, die, e.currentTarget.value)}
+											/>
+										</label>
+									{/if}
+								</td>
+								<td>
+									{#if level.class && level.class === sheet.favoredClass}
+										<select
+											aria-label={`${n} level favored class bonus`}
+											bind:value={() => getFavoredBonus(i), (v) => setFavoredBonus(i, v)}
+										>
+											<option value="">Choose a bonus</option>
+											<option>+1 hit point</option>
+											<option>+1 skill rank</option>
+										</select>
+									{:else}
+										—
+									{/if}
+								</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
+			{#each Object.entries(rollErrors) as [i, message] (i)}
+				<p class="hint" data-problem="true" id={fieldId(`roll-${i}`)}>{message}</p>
+			{/each}
+		{/if}
+		<p class="actions">
+			<button type="button" onclick={addLevel} disabled={sheet.levels.length >= MAX_LEVEL}>
+				Add a level
+			</button>
+			<button type="button" onclick={removeLevel} disabled={sheet.levels.length === 0}>
+				Remove last level
+			</button>
+			{#if lv.missingRolls.length > 0}
+				<button type="button" onclick={rollMissing}>Roll missing Hit Dice</button>
+			{/if}
+		</p>
+		{#if lv.problems.length > 0}
+			<ul class="problems" aria-label="Rules problems">
+				{#each lv.problems as problem (problem)}
+					<li>{problem}</li>
+				{/each}
+			</ul>
+		{/if}
+	</section>
+
+	<section aria-labelledby={fieldId('combat')}>
+		<h2 id={fieldId('combat')}>Hit points, saves and attack</h2>
+		{#if lv.characterLevel === 0}
+			<p>Add a level to see these.</p>
+		{:else}
+			<dl class="stats">
+				<div>
+					<dt>Hit points</dt>
+					<dd>
+						{#if lv.hp}
+							<Breakdown label="Hit points" result={lv.hp} rules={[RULES.hitPoints]} />
+						{:else if lv.missingRolls.length > 0}
+							{`Needs the Hit Die for ${lv.missingRolls.map(ordinal).join(', ')} level.`}
+						{:else}
+							Every level needs a class.
+						{/if}
+					</dd>
+				</div>
+				<div>
+					<dt>Base attack bonus</dt>
+					<dd>
+						<Breakdown
+							label="Base attack bonus"
+							result={lv.bab}
+							format={signed}
+							rules={[RULES.saves]}
+						/>
+					</dd>
+				</div>
+				{#each ['fort', 'ref', 'will'] as const as save (save)}
+					<div>
+						<dt>{SAVE_NAMES[save]}</dt>
+						<dd>
+							<Breakdown
+								label={`${SAVE_NAMES[save]} save`}
+								result={lv.saves[save]}
+								format={signed}
+								rules={[RULES.saves]}
+							/>
+						</dd>
+					</div>
+				{/each}
+				<div>
+					<dt>Skill ranks to spend</dt>
+					<dd>
+						<Breakdown label="Skill ranks" result={lv.skillRanks} rules={[RULES.skillRanks]} />
+					</dd>
+				</div>
+			</dl>
+		{/if}
 	</section>
 
 	<section aria-labelledby={fieldId('notes')}>
@@ -643,6 +1016,55 @@
 		display: block;
 		font-size: 0.875rem;
 		color: var(--accent);
+	}
+	.favored {
+		max-width: 20rem;
+	}
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+	}
+	.roll-entry {
+		flex-direction: row;
+		align-items: center;
+		gap: 0.35rem;
+	}
+	.problems {
+		color: var(--accent);
+		font-weight: 600;
+		padding-left: 1.25rem;
+	}
+	.stats {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+		gap: 0.75rem 1rem;
+		margin: 0;
+	}
+	.stats div {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 0.25rem;
+	}
+	.stats dt {
+		font-family: var(--display);
+		font-size: 0.8rem;
+		letter-spacing: 0.08em;
+		text-transform: uppercase;
+		color: var(--ink-soft);
+	}
+	.stats dd {
+		margin: 0;
+	}
+	.level-ups {
+		margin-top: 1rem;
+	}
+	.slots {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+		gap: 0.5rem 0.75rem;
+		margin-top: 0.5rem;
 	}
 	.losses {
 		display: grid;
