@@ -3,6 +3,10 @@
 #
 #   ① checks + security  →  ② rust-tests, web-tests  →  ③ e2e  →  ④ image  →  ✅ ci-passed  →  🚀 deploy (master only)
 #
+# Tests run once per change. On `master`, if a pull request with exactly the same
+# code (same git tree) already passed this workflow, ①–③ are skipped and only the
+# image is built, smoke-tested, published and deployed (docs/DECISIONS.md D28).
+#
 # Branch protection requires only "CI passed" (the last job), which fails if any
 # stage failed, was cancelled or was skipped. Deploys must depend on this
 # workflow succeeding on the default branch (docs/DECISIONS.md D19).
@@ -31,9 +35,49 @@ env:
   FORCE_COLOR: "1"
 
 jobs:
+  # ⓪ Has this exact code already passed CI in a pull request? Only on `master`.
+  # The PR run tested the PR merged into its base; when the PR head has the same
+  # tree as this commit, that is byte-for-byte the code being shipped.
+  reuse:
+    name: Already tested?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      tested: ${{ steps.check.outputs.tested }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          tested=false
+          if [[ "$EVENT" == push && "$REF" == refs/heads/master ]]; then
+            tree=$(gh api "repos/$REPO/git/commits/$SHA" --jq .tree.sha)
+            for head in $(gh api "repos/$REPO/commits/$SHA/pulls" --jq '.[].head.sha'); do
+              [[ "$(gh api "repos/$REPO/git/commits/$head" --jq .tree.sha)" == "$tree" ]] || continue
+              passed=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$head&status=success" --jq .total_count)
+              if [[ "$passed" -gt 0 ]]; then
+                echo "Pull request head $head has the same tree ($tree) and passed CI."
+                tested=true
+                break
+              fi
+            done
+          fi
+          [[ "$tested" == true ]] || echo "No passing pull request with this exact code: running everything."
+          echo "tested=$tested" >> "$GITHUB_OUTPUT"
+
   # ① Fast static checks: formatting, lints, type checks.
   checks:
     name: Lint & typecheck
+    needs: reuse
+    if: needs.reuse.outputs.tested != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -46,6 +90,8 @@ jobs:
   # ① Supply chain and secrets, in parallel with lint.
   security:
     name: Security
+    needs: reuse
+    if: needs.reuse.outputs.tested != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -117,7 +163,9 @@ jobs:
   # On `master` it is pushed to GHCR, tagged with the commit (D25).
   image:
     name: Container image
-    needs: [e2e, security]
+    needs: [reuse, e2e, security]
+    # Runs when the tests passed, or were skipped because this code already passed.
+    if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -155,16 +203,21 @@ jobs:
   ci-passed:
     name: CI passed
     if: always()
-    needs: [checks, security, rust-tests, web-tests, e2e, image]
+    needs: [reuse, checks, security, rust-tests, web-tests, e2e, image]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: Every stage succeeded
+      - name: Every stage succeeded (tests may be skipped only as already passed)
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          TESTED: ${{ needs.reuse.outputs.tested }}
+          REUSE: ${{ needs.reuse.result }}
+          IMAGE: ${{ needs.image.result }}
+          TESTS: ${{ needs.checks.result }} ${{ needs.security.result }} ${{ needs.rust-tests.result }} ${{ needs.web-tests.result }} ${{ needs.e2e.result }}
         run: |
-          echo "stage results: $RESULTS"
-          for r in $RESULTS; do [[ "$r" == success ]] || exit 1; done
+          echo "reuse: $REUSE (already tested: $TESTED); tests: $TESTS; image: $IMAGE"
+          [[ "$REUSE" == success && "$IMAGE" == success ]] || exit 1
+          ok=success; [[ "$TESTED" == true ]] && ok=skipped
+          for r in $TESTS; do [[ "$r" == "$ok" ]] || exit 1; done
 
   # Ship the exact image that passed, by digest, then check the live site.
   # Only green `master` commits get here. Skipped until the hook secret exists.
