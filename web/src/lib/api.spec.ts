@@ -1,5 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError, NotSignedInError, adminApi, fetchMe, getJson, loginUrl } from './api';
+import {
+	ApiError,
+	NotSignedInError,
+	adminApi,
+	charactersApi,
+	fetchMe,
+	getJson,
+	loginUrl
+} from './api';
 
 const json = (status: number, body: unknown) =>
 	new Response(JSON.stringify(body), {
@@ -130,6 +138,44 @@ describe('adminApi', () => {
 		await expect(api.create('kai', 'user')).rejects.toMatchObject({
 			message: 'That username is already taken.',
 			status: 409
+		});
+	});
+});
+
+describe('charactersApi', () => {
+	const id = '6f1d1a4e-8f3b-4c55-9d6e-0b7c1e2a3f40';
+
+	it('sends each call to the right endpoint with a JSON body', async () => {
+		const fetchFn = vi.fn<typeof fetch>(answering(() => json(200, {})));
+		const api = charactersApi(fetchFn);
+		await api.list();
+		await api.create();
+		await api.create({ name: 'Harsko' });
+		await api.get(id);
+		await api.save(id, 3, { name: 'Harsko' });
+		const sent = fetchFn.mock.calls.map(([path, init]) => [path, init?.method, init?.body]);
+		expect(sent).toEqual([
+			['/api/v1/characters', 'GET', undefined],
+			['/api/v1/characters', 'POST', '{}'],
+			['/api/v1/characters', 'POST', '{"data":{"name":"Harsko"}}'],
+			[`/api/v1/characters/${id}`, 'GET', undefined],
+			[`/api/v1/characters/${id}`, 'PUT', '{"revision":3,"data":{"name":"Harsko"}}']
+		]);
+	});
+
+	it('escapes ids, so a strange id can never reach another endpoint', async () => {
+		const fetchFn = vi.fn<typeof fetch>(answering(() => new Response(null, { status: 204 })));
+		await expect(charactersApi(fetchFn).remove('../admin/users')).resolves.toBeUndefined();
+		expect(fetchFn.mock.calls[0][0]).toBe('/api/v1/characters/..%2Fadmin%2Fusers');
+		expect(fetchFn.mock.calls[0][1]?.method).toBe('DELETE');
+	});
+
+	it('reports a stale save as a 409 with the server message', async () => {
+		const api = charactersApi(answering(() => json(409, { error: 'Reload to get the latest.' })));
+		await expect(api.save(id, 1, {})).rejects.toMatchObject({
+			name: 'ApiError',
+			status: 409,
+			message: 'Reload to get the latest.'
 		});
 	});
 });

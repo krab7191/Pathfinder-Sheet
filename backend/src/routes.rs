@@ -27,6 +27,7 @@ pub fn build_router(state: AppState) -> Router {
 
     let protected = Router::new()
         .route("/api/v1/me", get(me))
+        .merge(crate::characters::routes())
         .merge(crate::admin::routes(state.clone()))
         .route("/api/{*rest}", any(api_not_found))
         .fallback_service(spa)

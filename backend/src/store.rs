@@ -1,7 +1,9 @@
 //! All database access goes through [`Store`]. Swapping databases means rewriting this file only.
 
-use sqlx::PgPool;
+use serde_json::Value;
 use sqlx::postgres::PgPoolOptions;
+use sqlx::types::{Json, Uuid};
+use sqlx::{PgPool, Postgres, Transaction};
 
 use crate::auth::{self, SESSION_DAYS};
 use crate::config::BootstrapUser;
@@ -201,8 +203,8 @@ impl Store {
         Ok(changed == 1)
     }
 
-    /// Delete an account and everything it owns (sessions now, characters later,
-    /// via ON DELETE CASCADE). False if no such user.
+    /// Delete an account and everything it owns (sessions and characters, via
+    /// ON DELETE CASCADE). False if no such user.
     pub async fn delete_user(&self, id: i64) -> Result<bool, sqlx::Error> {
         let changed = sqlx::query("DELETE FROM users WHERE id = $1")
             .bind(id)
@@ -269,4 +271,173 @@ impl Store {
             .await?;
         Ok(())
     }
+
+    // ---- Characters (D26) ----------------------------------------------------
+    //
+    // Two walls (SEC-12, SEC-16): every query below filters on `owner_id`, AND
+    // runs inside `owned_by`, which switches to a role that row-level security
+    // restricts to that owner's rows. Either wall alone keeps users apart.
+
+    /// A transaction that can only see and touch `owner`'s characters.
+    async fn owned_by(&self, owner: i64) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SELECT set_config('charsheet.user_id', $1, true)")
+            .bind(owner.to_string())
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("SET LOCAL ROLE charsheet_owner_scoped")
+            .execute(&mut *tx)
+            .await?;
+        Ok(tx)
+    }
+
+    /// The owner's characters, most recently changed first.
+    pub async fn list_characters(&self, owner: i64) -> Result<Vec<CharacterSummary>, sqlx::Error> {
+        let mut tx = self.owned_by(owner).await?;
+        let rows = sqlx::query_as(&format!(
+            "SELECT {SUMMARY_COLUMNS} FROM characters WHERE owner_id = $1
+             ORDER BY characters.updated_at DESC, characters.id"
+        ))
+        .bind(owner)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows)
+    }
+
+    /// Create a character. `None` if the owner already has `MAX_CHARACTERS`.
+    pub async fn create_character(
+        &self,
+        owner: i64,
+        data: &Value,
+    ) -> Result<Option<Character>, sqlx::Error> {
+        let mut tx = self.owned_by(owner).await?;
+        let (count,): (i64,) =
+            sqlx::query_as("SELECT count(*) FROM characters WHERE owner_id = $1")
+                .bind(owner)
+                .fetch_one(&mut *tx)
+                .await?;
+        if count >= MAX_CHARACTERS {
+            return Ok(None);
+        }
+        let created = sqlx::query_as(&format!(
+            "INSERT INTO characters (owner_id, data) VALUES ($1, $2)
+             RETURNING {CHARACTER_COLUMNS}"
+        ))
+        .bind(owner)
+        .bind(Json(data))
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(Some(created))
+    }
+
+    pub async fn character(&self, owner: i64, id: Uuid) -> Result<Option<Character>, sqlx::Error> {
+        let mut tx = self.owned_by(owner).await?;
+        let row = sqlx::query_as(&format!(
+            "SELECT {CHARACTER_COLUMNS} FROM characters WHERE id = $1 AND owner_id = $2"
+        ))
+        .bind(id)
+        .bind(owner)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(row)
+    }
+
+    /// Save a new version of the sheet, if `revision` is still the latest.
+    pub async fn save_character(
+        &self,
+        owner: i64,
+        id: Uuid,
+        revision: i32,
+        data: &Value,
+    ) -> Result<Saved, sqlx::Error> {
+        let mut tx = self.owned_by(owner).await?;
+        let saved: Option<Character> = sqlx::query_as(&format!(
+            "UPDATE characters
+             SET data = $4, revision = revision + 1, updated_at = now()
+             WHERE id = $1 AND owner_id = $2 AND revision = $3
+             RETURNING {CHARACTER_COLUMNS}"
+        ))
+        .bind(id)
+        .bind(owner)
+        .bind(revision)
+        .bind(Json(data))
+        .fetch_optional(&mut *tx)
+        .await?;
+        let outcome = match saved {
+            Some(c) => Saved::Ok(c),
+            None => {
+                let current: Option<(i32,)> = sqlx::query_as(
+                    "SELECT revision FROM characters WHERE id = $1 AND owner_id = $2",
+                )
+                .bind(id)
+                .bind(owner)
+                .fetch_optional(&mut *tx)
+                .await?;
+                current.map_or(Saved::Missing, |(r,)| Saved::Stale(r))
+            }
+        };
+        tx.commit().await?;
+        Ok(outcome)
+    }
+
+    /// False if there was no such character (or it isn't the owner's).
+    pub async fn delete_character(&self, owner: i64, id: Uuid) -> Result<bool, sqlx::Error> {
+        let mut tx = self.owned_by(owner).await?;
+        let deleted = sqlx::query("DELETE FROM characters WHERE id = $1 AND owner_id = $2")
+            .bind(id)
+            .bind(owner)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+        tx.commit().await?;
+        Ok(deleted == 1)
+    }
+}
+
+/// Per-account cap, so one account can't fill the (free, 0.5 GB) database.
+pub const MAX_CHARACTERS: i64 = 200;
+
+const SUMMARY_COLUMNS: &str = "id, name,
+     left(coalesce(data ->> 'race', ''), 60) AS race,
+     left(coalesce(data ->> 'level', ''), 60) AS level,
+     revision,
+     to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS updated_at";
+
+const CHARACTER_COLUMNS: &str = "id, name, data, revision,
+     to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at,
+     to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS updated_at";
+
+/// A character in the owner's list. No sheet data beyond what the list shows.
+#[derive(Clone, Debug, PartialEq, sqlx::FromRow, serde::Serialize)]
+pub struct CharacterSummary {
+    pub id: Uuid,
+    pub name: String,
+    pub race: String,
+    pub level: String,
+    pub revision: i32,
+    /// UTC, RFC 3339.
+    pub updated_at: String,
+}
+
+/// A whole character: the sheet document plus its metadata.
+#[derive(Clone, Debug, PartialEq, sqlx::FromRow, serde::Serialize)]
+pub struct Character {
+    pub id: Uuid,
+    pub name: String,
+    pub data: Json<Value>,
+    pub revision: i32,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// Outcome of saving a character.
+#[derive(Debug, PartialEq)]
+pub enum Saved {
+    Ok(Character),
+    /// Someone saved since: this is the latest revision.
+    Stale(i32),
+    Missing,
 }
