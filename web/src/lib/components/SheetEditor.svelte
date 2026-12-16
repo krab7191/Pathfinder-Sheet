@@ -9,13 +9,20 @@
 	import {
 		ABILITIES,
 		ABILITY_NAMES,
-		IDENTITY_FIELDS,
 		readSheet,
 		wholeNumber,
 		type Ability,
-		type IdentityField,
-		type Sheet
+		type Sheet,
+		type TextField
 	} from '#lib/rules/sheet.js';
+	import {
+		ALIGNMENTS,
+		rollBody,
+		sexFromGender,
+		type AlignmentId,
+		type Sex
+	} from '#lib/rules/vitals.js';
+	import { ageHint, bodyHint, rollBlocker, type Hint } from '#lib/rules/identity.js';
 	import { RULES } from '#lib/rules/text.js';
 	import Breakdown from './Breakdown.svelte';
 
@@ -26,27 +33,20 @@
 		/** Autosave delay and timers (tests). */
 		delayMs?: number;
 		timers?: Timers;
+		/** Dice (tests). */
+		random?: () => number;
 	};
 
-	let { api, id, onSignedOut, delayMs, timers }: Props = $props();
+	let { api, id, onSignedOut, delayMs, timers, random = Math.random }: Props = $props();
 
 	let sheet = $state<Sheet | null>(null);
 	let error = $state<string | null>(null);
 	let status = $state<SaveStatus>({ kind: 'saved' });
 	let saver: Saver<Sheet> | null = null;
 
-	const FIELD_LABELS: Record<IdentityField, string> = {
-		player: 'Player',
-		alignment: 'Alignment',
-		deity: 'Deity',
-		homeland: 'Homeland',
-		gender: 'Gender',
-		age: 'Age',
-		height: 'Height',
-		weight: 'Weight',
-		hair: 'Hair',
-		eyes: 'Eyes'
-	};
+	/** What the player typed that can't be stored (a negative age), per field. */
+	type Checked = 'age' | 'height' | 'weight';
+	let entryErrors = $state<Partial<Record<Checked, string>>>({});
 
 	const race = $derived(sheet?.race ? RACES[sheet.race] : null);
 	const legacyText = $derived(
@@ -110,6 +110,89 @@
 		changed();
 	}
 
+	function textField(f: TextField, value: string) {
+		(sheet as Sheet).identity[f] = value;
+		changed();
+	}
+
+	const getAlignmentName = () =>
+		sheet?.identity.alignment ? ALIGNMENTS[sheet.identity.alignment] : '';
+
+	function setAlignment(name: string) {
+		const ids = Object.keys(ALIGNMENTS) as AlignmentId[];
+		(sheet as Sheet).identity.alignment = ids.find((a) => ALIGNMENTS[a] === name) ?? null;
+		changed();
+	}
+
+	/**
+	 * A whole number for a field, or why it can't be one. Empty clears the field.
+	 * Rejected entries aren't stored; the message stays until it's fixed.
+	 */
+	function entry(field: Checked, value: string, min: number, what: string): number | null | false {
+		const t = value.trim();
+		const n = wholeNumber(t);
+		const problem =
+			t === ''
+				? null
+				: n === null
+					? `${what} is a whole number.`
+					: n < min
+						? `${what} can't be ${min === 0 ? 'negative' : 'zero or less'}.`
+						: null;
+		if (problem) {
+			entryErrors[field] = problem;
+			return false;
+		}
+		delete entryErrors[field];
+		return t === '' ? null : n;
+	}
+
+	function setAge(value: string) {
+		const n = entry('age', value, 0, 'Age');
+		if (n === false) return;
+		(sheet as Sheet).identity.age = n;
+		changed();
+	}
+
+	function setWeight(value: string) {
+		const n = entry('weight', value, 1, 'Weight');
+		if (n === false) return;
+		(sheet as Sheet).identity.weight = n;
+		changed();
+	}
+
+	const feet = (h: number | null) => (h === null ? '' : String(Math.floor(h / 12)));
+	const inches = (h: number | null) => (h === null ? '' : String(h % 12));
+
+	function setHeight(part: 'ft' | 'in', value: string) {
+		const s = sheet as Sheet;
+		const h = s.identity.height;
+		const n = entry('height', value, 0, part === 'ft' ? 'Feet' : 'Inches');
+		if (n === false) return;
+		if (part === 'in' && n !== null && n > 11) {
+			entryErrors.height = 'Inches go from 0 to 11.';
+			return;
+		}
+		const ft = part === 'ft' ? (n ?? 0) : Math.floor((h ?? 0) / 12);
+		const inch = part === 'in' ? (n ?? 0) : (h ?? 0) % 12;
+		s.identity.height = ft * 12 + inch > 0 ? ft * 12 + inch : null;
+		changed();
+	}
+
+	function roll() {
+		const s = sheet as Sheet;
+		const body = rollBody(s.race as RaceId, sexFromGender(s.identity.gender) as Sex, random);
+		s.identity.height = body.height;
+		s.identity.weight = body.weight;
+		delete entryErrors.height;
+		delete entryErrors.weight;
+		changed();
+	}
+
+	const hintId = (f: Checked) => fieldId(`${f}-hint`);
+	const invalid = (f: Checked, h: Hint): 'true' | 'false' =>
+		f in entryErrors || h.problem ? 'true' : 'false';
+
 	function setBase(a: Ability, value: string) {
 		(sheet as Sheet).abilities[a].base = wholeNumber(value);
 		changed();
@@ -155,6 +238,25 @@
 
 <svelte:window onbeforeunload={warnIfUnsaved} />
 
+{#snippet text(f: TextField, label: string)}
+	<label>
+		{`${label}`}
+		<input
+			value={(sheet as Sheet).identity[f]}
+			oninput={(e) => textField(f, e.currentTarget.value)}
+			autocomplete="off"
+		/>
+	</label>
+{/snippet}
+
+{#snippet hint(f: Checked, h: Hint)}
+	<p class="hint" id={hintId(f)} data-problem={`${f in entryErrors || h.problem}`}>
+		{`${entryErrors[f] ?? h.text}`}
+		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- external rules page, not an app route -->
+		<a href={h.url} target="_blank" rel="noopener noreferrer">{h.source}</a>
+	</p>
+{/snippet}
+
 {#if error}
 	<p role="alert">{error}</p>
 	<button type="button" onclick={load}>Retry</button>
@@ -162,6 +264,10 @@
 	<p aria-busy="true">Loading…</p>
 {:else}
 	{@const results = deriveAbilities(sheet)}
+	{@const age = ageHint(sheet)}
+	{@const height = bodyHint(sheet, 'height')}
+	{@const weight = bodyHint(sheet, 'weight')}
+	{@const blocker = rollBlocker(sheet)}
 	<header>
 		<h1>{sheet.name.trim() || 'Unnamed character'}</h1>
 		<p role="status" class="status" data-kind={status.kind}>{statusText(status)}</p>
@@ -179,12 +285,28 @@
 				Name
 				<input bind:value={sheet.name} oninput={changed} autocomplete="off" />
 			</label>
-			{#each IDENTITY_FIELDS as f (f)}
-				<label>
-					{`${FIELD_LABELS[f]}`}
-					<input bind:value={sheet.identity[f]} oninput={changed} autocomplete="off" />
-				</label>
-			{/each}
+			{@render text('player', 'Player')}
+			<label>
+				Alignment
+				<select bind:value={getAlignmentName, setAlignment}>
+					<!-- Static, like the race list; a test keeps it in step with ALIGNMENTS. -->
+					<option value="">Choose an alignment</option>
+					<option>Lawful Good</option>
+					<option>Neutral Good</option>
+					<option>Chaotic Good</option>
+					<option>Lawful Neutral</option>
+					<option>Neutral</option>
+					<option>Chaotic Neutral</option>
+					<option>Lawful Evil</option>
+					<option>Neutral Evil</option>
+					<option>Chaotic Evil</option>
+				</select>
+			</label>
+			{@render text('deity', 'Deity')}
+			{@render text('homeland', 'Homeland')}
+			{@render text('gender', 'Gender')}
+			{@render text('hair', 'Hair')}
+			{@render text('eyes', 'Eyes')}
 		</div>
 	</section>
 
@@ -226,6 +348,90 @@
 				<a href={`${race.url}`} target="_blank" rel="noopener noreferrer">{`${race.name} rules`}</a>
 			</p>
 		{/if}
+	</section>
+
+	<section aria-labelledby={fieldId('vitals')}>
+		<h2 id={fieldId('vitals')}>Age, height and weight</h2>
+		<div class="grid vitals">
+			<div class="field">
+				<label for={fieldId('age')}>Age (years)</label>
+				<input
+					id={fieldId('age')}
+					type="number"
+					inputmode="numeric"
+					min="0"
+					step="1"
+					value={sheet.identity.age ?? ''}
+					aria-invalid={invalid('age', age)}
+					aria-describedby={hintId('age')}
+					oninput={(e) => setAge(e.currentTarget.value)}
+				/>
+				{@render hint('age', age)}
+			</div>
+			<fieldset class="field">
+				<legend>Height</legend>
+				<div class="pair">
+					<label>
+						<input
+							type="number"
+							inputmode="numeric"
+							min="0"
+							step="1"
+							aria-label="Height, feet"
+							value={feet(sheet.identity.height)}
+							aria-invalid={invalid('height', height)}
+							aria-describedby={hintId('height')}
+							oninput={(e) => setHeight('ft', e.currentTarget.value)}
+						/>
+						ft.
+					</label>
+					<label>
+						<input
+							type="number"
+							inputmode="numeric"
+							min="0"
+							max="11"
+							step="1"
+							aria-label="Height, inches"
+							value={inches(sheet.identity.height)}
+							aria-invalid={invalid('height', height)}
+							aria-describedby={hintId('height')}
+							oninput={(e) => setHeight('in', e.currentTarget.value)}
+						/>
+						in.
+					</label>
+				</div>
+				{@render hint('height', height)}
+			</fieldset>
+			<div class="field">
+				<label for={fieldId('weight')}>Weight (lbs.)</label>
+				<input
+					id={fieldId('weight')}
+					type="number"
+					inputmode="numeric"
+					min="1"
+					step="1"
+					value={sheet.identity.weight ?? ''}
+					aria-invalid={invalid('weight', weight)}
+					aria-describedby={hintId('weight')}
+					oninput={(e) => setWeight(e.currentTarget.value)}
+				/>
+				{@render hint('weight', weight)}
+			</div>
+		</div>
+		<p class="roll">
+			<button
+				type="button"
+				onclick={roll}
+				disabled={blocker !== null}
+				aria-describedby={fieldId('roll-hint')}
+			>
+				Roll height and weight
+			</button>
+			<span id={fieldId('roll-hint')} class="hint">
+				{`${blocker ?? 'One roll on Table 7-3 sets both.'}`}
+			</span>
+		</p>
 	</section>
 
 	<section aria-labelledby={fieldId('abilities')}>
@@ -336,53 +542,118 @@
 		flex-wrap: wrap;
 		align-items: baseline;
 		gap: 0.5rem 1rem;
+		border-bottom: 3px double var(--rule);
+		margin-bottom: 0.5rem;
 	}
 	h1 {
-		margin-block-end: 0;
+		margin-block-end: 0.25rem;
 	}
 	.status {
 		font-size: 0.875rem;
+		font-style: italic;
+		color: var(--ink-soft);
+		margin: 0;
+	}
+	.status[data-kind='conflict'],
+	.status[data-kind='error'] {
+		color: var(--accent);
+		font-weight: 700;
+		font-style: normal;
 	}
 	.grid {
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
-		gap: 0.75rem;
+		gap: 0.75rem 1rem;
+	}
+	.vitals {
+		grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+		align-items: start;
 	}
 	label {
 		display: flex;
 		flex-direction: column;
 		gap: 0.2rem;
 	}
+	.field {
+		display: flex;
+		flex-direction: column;
+		gap: 0.2rem;
+		margin: 0;
+	}
+	fieldset.field {
+		border: 0;
+		padding: 0;
+	}
+	fieldset.field legend {
+		font-family: var(--serif);
+		font-size: 0.9rem;
+		color: var(--ink-soft);
+		padding: 0;
+		margin-bottom: 0.2rem;
+	}
+	.pair {
+		display: flex;
+		gap: 0.75rem;
+	}
+	.pair label {
+		flex-direction: row;
+		align-items: center;
+		gap: 0.35rem;
+	}
+	.hint {
+		margin: 0.15rem 0 0;
+		font-size: 0.85rem;
+		color: var(--ink-soft);
+	}
+	.hint[data-problem='true'] {
+		color: var(--accent);
+		font-weight: 600;
+	}
+	.hint a {
+		font-weight: normal;
+		white-space: nowrap;
+	}
+	[aria-invalid='true'] {
+		border-color: var(--accent);
+		box-shadow: inset 0 0 0 1px var(--accent);
+	}
+	.roll {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.5rem 0.75rem;
+		margin: 0.75rem 0 0;
+	}
 	.scroll {
 		overflow-x: auto;
 	}
-	.scroll:focus-visible {
-		outline: 2px solid currentColor;
-		outline-offset: 2px;
-	}
-	table {
-		border-collapse: collapse;
-	}
-	th,
-	td {
-		padding: 0.3rem 0.6rem 0.3rem 0;
-		text-align: left;
+	tbody th {
+		font-family: var(--display);
+		font-size: 0.95rem;
+		letter-spacing: 0.04em;
 	}
 	input[type='number'] {
-		width: 5ch;
+		width: 6ch;
+		text-align: center;
+	}
+	.vitals input[type='number'] {
+		width: 8ch;
 	}
 	.warning {
 		display: block;
 		font-size: 0.875rem;
+		color: var(--accent);
 	}
 	.losses {
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
 		gap: 0.5rem;
+		margin-top: 0.5rem;
 	}
 	.losses label {
 		flex-direction: row;
 		justify-content: space-between;
+		align-items: center;
 		text-transform: capitalize;
 	}
 	pre {

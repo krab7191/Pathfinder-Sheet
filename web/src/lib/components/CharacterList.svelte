@@ -71,7 +71,7 @@
 
 <section aria-labelledby="characters-heading">
 	<h2 id="characters-heading">Your characters</h2>
-	<button type="button" onclick={create} disabled={busy}>New character</button>
+	<button type="button" class="primary" onclick={create} disabled={busy}>New character</button>
 
 	{#if error}
 		<p role="alert">{error}</p>
@@ -101,18 +101,32 @@
 	ul {
 		list-style: none;
 		padding: 0;
+		margin: 1rem 0 0;
+		display: grid;
+		gap: 0.5rem;
 	}
 	li {
 		display: flex;
 		flex-wrap: wrap;
 		gap: 0.25rem 0.75rem;
-		align-items: baseline;
-		padding-block: 0.4rem;
+		align-items: center;
+		padding: 0.6rem 0.75rem;
+		background: var(--field);
+		border: 1px solid var(--rule-soft);
+		border-left: 4px solid var(--accent);
+		border-radius: 0.25rem;
 	}
 	a {
-		font-weight: bold;
+		font-family: var(--display);
+		font-weight: 700;
+		font-size: 1.1rem;
+		letter-spacing: 0.03em;
 	}
 	.details {
-		opacity: 0.8;
+		color: var(--ink-soft);
+		font-style: italic;
+	}
+	li button {
+		margin-left: auto;
 	}
 </style>

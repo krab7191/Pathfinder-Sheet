@@ -103,8 +103,11 @@ pub async fn apply(
     next: Next,
 ) -> Response {
     // Content-hashed build assets never change, so they can be cached for good.
-    // Everything else may be private and must not be stored anywhere.
-    let immutable = req.uri().path().starts_with("/_app/immutable/");
+    // Fonts are public and versioned by file name (cinzel-v1.woff2): a changed
+    // font gets a new name. Everything else may be private and must not be stored.
+    let path = req.uri().path();
+    let fonts = path.starts_with("/fonts/");
+    let immutable = path.starts_with("/_app/immutable/");
     let mut res = next.run(req).await;
     let h = res.headers_mut();
     h.insert(CONTENT_SECURITY_POLICY, headers.csp.clone());
@@ -134,7 +137,9 @@ pub async fn apply(
     }
     h.insert(
         CACHE_CONTROL,
-        HeaderValue::from_static(if immutable {
+        HeaderValue::from_static(if fonts {
+            "public, max-age=31536000, immutable"
+        } else if immutable {
             "private, max-age=31536000, immutable"
         } else {
             "no-store"

@@ -51,6 +51,48 @@ test.describe('characters', () => {
 		await expectAccessible(page);
 	});
 
+	test('identity is checked against the rulebook, and age changes abilities', async ({
+		signedIn: page
+	}) => {
+		await page.getByRole('button', { name: 'New character' }).click();
+		await page.getByRole('textbox', { name: 'Name' }).fill(uniqueName('Thora'));
+		await page.getByRole('combobox', { name: 'Race', exact: true }).selectOption('Dwarf');
+		await page.getByRole('combobox', { name: 'Alignment' }).selectOption('Lawful Good');
+		await page.getByRole('spinbutton', { name: 'Strength base score' }).fill('14');
+
+		const age = page.getByRole('spinbutton', { name: 'Age (years)' });
+		await age.fill('-5');
+		await expect(age).toHaveAccessibleDescription(/Age can't be negative\./);
+		await age.fill('20');
+		await expect(age).toHaveAccessibleDescription(/Younger than an adult dwarf \(40 years\)/);
+		await expectAccessible(page); // with problems showing
+		await age.fill('130');
+		await expect(age).toHaveAccessibleDescription(/Middle age/);
+		await expect(page.getByRole('button', { name: /^Strength score: 13\./ })).toBeVisible();
+
+		const roll = page.getByRole('button', { name: 'Roll height and weight' });
+		await expect(roll).toBeDisabled();
+		await page.getByRole('textbox', { name: 'Gender' }).fill('Female');
+		await roll.click();
+		// Female dwarf, Table 7-3: 3 ft. 9 in. to 4 ft. 3 in.
+		const feet = Number(await page.getByRole('spinbutton', { name: 'Height, feet' }).inputValue());
+		const inches = Number(
+			await page.getByRole('spinbutton', { name: 'Height, inches' }).inputValue()
+		);
+		expect(feet * 12 + inches).toBeGreaterThanOrEqual(45);
+		expect(feet * 12 + inches).toBeLessThanOrEqual(51);
+		await expect(page.getByRole('spinbutton', { name: 'Weight (lbs.)' })).toHaveAttribute(
+			'aria-invalid',
+			'false'
+		);
+		await expect(page.getByRole('status')).toHaveText('All changes saved');
+
+		await page.reload();
+		await expect(page.getByRole('combobox', { name: 'Alignment' })).toHaveValue('Lawful Good');
+		await expect(age).toHaveValue('130');
+		await expect(page.getByRole('button', { name: /^Strength score: 13\./ })).toBeVisible();
+	});
+
 	test('deleting a character asks first', async ({ signedIn: page }) => {
 		await page.getByRole('button', { name: 'New character' }).click();
 		const name = uniqueName('Doomed');

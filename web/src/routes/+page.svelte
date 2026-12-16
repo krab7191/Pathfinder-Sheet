@@ -15,11 +15,30 @@
 </svelte:head>
 
 <main>
-	<h1>charsheet</h1>
-	<Account load={() => fetchMe()} onSignedOut={signedOut} />
+	<header class="masthead">
+		<h1>charsheet</h1>
+		<div class="account"><Account load={() => fetchMe()} onSignedOut={signedOut} /></div>
+	</header>
 	<CharacterList
 		api={charactersApi()}
 		onSignedOut={signedOut}
 		open={(id: string) => goto(resolve('/characters/[id]', { id }))}
 	/>
 </main>
+
+<style>
+	.masthead {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem 1.5rem;
+		border-bottom: 3px double var(--rule);
+		margin-bottom: 1.25rem;
+	}
+	.account :global(p),
+	.account :global(form) {
+		display: inline-block;
+		margin: 0.25rem 0 0.25rem 0.75rem;
+	}
+</style>

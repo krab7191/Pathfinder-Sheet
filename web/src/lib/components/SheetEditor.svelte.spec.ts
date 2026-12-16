@@ -5,6 +5,7 @@ import { ApiError, NotSignedInError, type Character, type CharactersApi } from '
 import type { Timers } from '#lib/saver.js';
 import { ABILITIES, ABILITY_NAMES, blankSheet, type Sheet } from '#lib/rules/sheet.js';
 import { RACES } from '#lib/rules/races.js';
+import { ALIGNMENTS } from '#lib/rules/vitals.js';
 import SheetEditor from './SheetEditor.svelte';
 
 const character = (data: unknown, revision = 3): Character => ({
@@ -54,9 +55,9 @@ function fakeApi(data: unknown = harsko(), overrides: Partial<CharactersApi> = {
 const expectText = (locator: Locator, text: string) =>
 	expect.poll(() => locator.query()?.textContent ?? '').toContain(text);
 
-async function show(api: CharactersApi) {
+async function show(api: CharactersApi, extra: { random?: () => number } = {}) {
 	const t = manualTimers();
-	const props = { api, id: 'c1', onSignedOut: vi.fn(), timers: t.timers, delayMs: 10 };
+	const props = { api, id: 'c1', onSignedOut: vi.fn(), timers: t.timers, delayMs: 10, ...extra };
 	const screen = await render(SheetEditor, props);
 	await expect.element(page.getByRole('heading', { level: 1 })).toBeInTheDocument();
 	return { ...props, t, screen };
@@ -118,13 +119,146 @@ describe('SheetEditor.svelte', () => {
 	it('identity fields and notes are saved', async () => {
 		const api = fakeApi();
 		const { t } = await show(api);
-		await page.getByRole('textbox', { name: 'Alignment' }).fill('Chaotic neutral');
+		await page.getByRole('combobox', { name: 'Alignment' }).selectOptions('Chaotic Neutral');
+		await page.getByRole('textbox', { name: 'Deity' }).fill('The Forge');
 		await page.getByRole('textbox', { name: 'Notes' }).fill('Hates boats');
 		t.fire();
 		await expect.poll(() => vi.mocked(api.save).mock.calls.length).toBe(1);
 		expect(lastSaved(api)[2]).toMatchObject({
-			identity: { alignment: 'Chaotic neutral' },
+			identity: { alignment: 'cn', deity: 'The Forge' },
 			notes: 'Hates boats'
+		});
+		await page.getByRole('combobox', { name: 'Alignment' }).selectOptions('Choose an alignment');
+		t.fire();
+		await expect.poll(() => lastSaved(api)[2].identity.alignment).toBeNull();
+	});
+
+	it('the alignment list is the nine from the rulebook', async () => {
+		await show(fakeApi());
+		const select = page.getByRole('combobox', { name: 'Alignment' }).element() as HTMLSelectElement;
+		expect(Array.from(select.options, (o) => o.text)).toEqual([
+			'Choose an alignment',
+			...Object.values(ALIGNMENTS)
+		]);
+	});
+
+	describe('age, height and weight', () => {
+		const age = () => page.getByRole('spinbutton', { name: 'Age (years)' });
+		const feet = () => page.getByRole('spinbutton', { name: 'Height, feet' });
+		const inches = () => page.getByRole('spinbutton', { name: 'Height, inches' });
+		const weight = () => page.getByRole('spinbutton', { name: 'Weight (lbs.)' });
+		const rollButton = () => page.getByRole('button', { name: 'Roll height and weight' });
+		const dwarf = () => {
+			const s = harsko();
+			s.race = 'dwarf';
+			s.abilities.str.base = 14;
+			return s;
+		};
+
+		it('without a race, the hints ask for one and rolling is off', async () => {
+			await show(fakeApi());
+			await expect.element(age()).toHaveAccessibleDescription(/Choose a race to check this/);
+			await expect.element(rollButton()).toBeDisabled();
+			await expect
+				.element(page.getByText('Choose a race to roll height and weight.'))
+				.toBeVisible();
+		});
+
+		it('rejects impossible ages without saving them, and explains', async () => {
+			const api = fakeApi(dwarf());
+			const { t } = await show(api);
+			await expect
+				.element(age())
+				.toHaveAccessibleDescription(/Dwarf: adult at 40, middle age at 125/);
+			await age().fill('-5');
+			await expect.element(age()).toHaveAccessibleDescription(/Age can't be negative\./);
+			await expect.element(age()).toHaveAttribute('aria-invalid', 'true');
+			await age().fill('1.5');
+			await expect.element(age()).toHaveAccessibleDescription(/Age is a whole number\./);
+			t.fire();
+			expect(api.save).not.toHaveBeenCalled();
+
+			await age().fill('30');
+			await expect.element(age()).toHaveAttribute('aria-invalid', 'true');
+			await expect
+				.element(age())
+				.toHaveAccessibleDescription(/Younger than an adult dwarf \(40 years\)/);
+			await age().fill('130');
+			await expect.element(age()).toHaveAttribute('aria-invalid', 'false');
+			await expect.element(age()).toHaveAccessibleDescription(/Middle age: –1 Str, Dex and Con/);
+			// Aging is applied to the ability score straight away.
+			await expect.element(page.getByRole('button', { name: /Strength score: 13/ })).toBeVisible();
+			t.fire();
+			await expect.poll(() => lastSaved(api)[2].identity.age).toBe(130);
+			await age().fill('');
+			t.fire();
+			await expect.poll(() => lastSaved(api)[2].identity.age).toBeNull();
+		});
+
+		it('height is feet and inches; checks against Table 7-3', async () => {
+			const api = fakeApi(dwarf());
+			const { t } = await show(api);
+			await expect
+				.element(feet())
+				.toHaveAccessibleDescription(/Usual for a dwarf: 3 ft. 9 in. to 4 ft. 5 in/);
+			await inches().fill('2');
+			await feet().fill('4');
+			t.fire();
+			await expect.poll(() => lastSaved(api)[2].identity.height).toBe(50);
+			await expect.element(feet()).toHaveAttribute('aria-invalid', 'false');
+			await inches().fill('12');
+			await expect.element(inches()).toHaveAccessibleDescription(/Inches go from 0 to 11\./);
+			await inches().fill('-1');
+			await expect.element(inches()).toHaveAccessibleDescription(/Inches can't be negative\./);
+			await inches().fill('11');
+			await expect.element(inches()).toHaveAttribute('aria-invalid', 'true');
+			await expect
+				.element(inches())
+				.toHaveAccessibleDescription(/Outside the usual height for a dwarf/);
+			await feet().fill('');
+			await inches().fill('');
+			t.fire();
+			await expect.poll(() => lastSaved(api)[2].identity.height).toBeNull();
+			await expect.element(feet()).toHaveValue(null);
+			await feet().fill('4');
+			t.fire();
+			await expect.poll(() => lastSaved(api)[2].identity.height).toBe(48);
+		});
+
+		it('weight must be positive and is checked against the table', async () => {
+			const api = fakeApi(dwarf());
+			const { t } = await show(api);
+			await weight().fill('0');
+			await expect.element(weight()).toHaveAccessibleDescription(/Weight can't be zero or less\./);
+			await weight().fill('400');
+			await expect
+				.element(weight())
+				.toHaveAccessibleDescription(/Outside the usual weight for a dwarf: 134 lbs. to 206 lbs/);
+			await weight().fill('170');
+			await expect.element(weight()).toHaveAttribute('aria-invalid', 'false');
+			t.fire();
+			await expect.poll(() => lastSaved(api)[2].identity.weight).toBe(170);
+		});
+
+		it('rolls height and weight together once the table row is known', async () => {
+			const api = fakeApi(dwarf());
+			const { t } = await show(api, { random: () => 0 });
+			await expect.element(rollButton()).toBeDisabled();
+			await expect
+				.element(rollButton())
+				.toHaveAccessibleDescription(/enter Male or Female as gender to roll/);
+			await weight().fill('0');
+			await page.getByRole('textbox', { name: 'Gender' }).fill('Male');
+			await expect.element(rollButton()).toBeEnabled();
+			await rollButton().click();
+			await expect.element(feet()).toHaveValue(3);
+			await expect.element(inches()).toHaveValue(11);
+			await expect.element(weight()).toHaveValue(164);
+			await expect.element(weight()).toHaveAttribute('aria-invalid', 'false');
+			t.fire();
+			await expect
+				.poll(() => lastSaved(api)[2].identity)
+				.toMatchObject({ gender: 'Male', height: 47, weight: 164 });
 		});
 	});
 

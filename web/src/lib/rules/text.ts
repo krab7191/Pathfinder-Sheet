@@ -33,6 +33,16 @@ export const RULES = {
 		source: 'Core Rulebook pg. 555, Ability Score Damage, Penalty, and Drain',
 		url: 'https://aonprd.com/Rules.aspx?Name=Ability%20Score%20Damage,%20Penalty,%20and%20Drain&Category=Special%20Abilities'
 	},
+	aging: {
+		quotes: [
+			'At middle age, -1 to Str, Dex, and Con; +1 to Int, Wis, and Cha',
+			'At old age, -2 to Str, Dex, and Con; +1 to Int, Wis, and Cha',
+			'…at venerable age, -3 to Str, Dex, and Con; +1 to Int, Wis, and Cha',
+			'The effects of each aging step are cumulative.'
+		],
+		source: 'Core Rulebook pg. 168, Table 7-2: Aging Effects',
+		url: 'https://aonprd.com/Rules.aspx?Name=Age&Category=Vital%20Statistics'
+	},
 	stacking: {
 		quotes: [
 			'…bonuses of the same type are not cumulative (do not "stack")—only the greater bonus granted applies.',

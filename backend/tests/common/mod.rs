@@ -34,6 +34,8 @@ pub fn static_files() -> TempDir {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("index.html"), "<html>spa</html>").unwrap();
     std::fs::write(dir.path().join("app.js"), "console.log(1)").unwrap();
+    std::fs::create_dir(dir.path().join("fonts")).unwrap();
+    std::fs::write(dir.path().join("fonts/test-v1.woff2"), "wOF2").unwrap();
     dir
 }
 

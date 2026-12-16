@@ -423,3 +423,20 @@ deployed from the merge commit. Otherwise everything runs as before.
   said so; the image stage must always succeed. Checked against the real history:
   both merges so far would have taken the fast path.
 - Merge queues would also solve this, but need an organization-owned repo.
+
+## D29 — Deities and other setting names: open question (2026-12-15)
+Alignment is now one of the nine from the Core Rulebook. Deity stays free text
+for now. Golarion deity names (and places, ethnic languages) are very likely
+Product Identity, which the OGL does not license (OGL 1.0a §1(e), §7). Paizo's
+Community Use Policy might allow them in a free, non-commercial app with a
+notice, but its pages returned 403 when checked, and Archives of Nethys states
+its own content "is not available for use under Paizo's Community Use License".
+Until the policy text is read and the owner decides, no Golarion names ship.
+
+## D30 — The look (2026-12-15)
+Fantasy, but quiet and readable: parchment and ink in light mode, leather and
+lamplight in dark mode, framed panels like a printed sheet, Cinzel for
+headings (SIL OFL 1.1, self-hosted 23 KB subset at /fonts, licence alongside),
+a book serif for text. Plain CSS tokens in `web/src/app.css`, no framework or
+images. Every text colour pair meets WCAG AA (most AAA). The font is public
+and cached for a year by versioned file name; everything else stays `no-store`.

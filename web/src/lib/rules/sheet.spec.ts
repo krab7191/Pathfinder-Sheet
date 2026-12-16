@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ABILITIES, blankSheet, isAbility, readSheet, wholeNumber } from './sheet';
+import { ABILITIES, blankIdentity, blankSheet, isAbility, readSheet, wholeNumber } from './sheet';
 
 describe('blankSheet', () => {
 	it('is a schema-2 sheet with every input empty', () => {
@@ -9,7 +9,18 @@ describe('blankSheet', () => {
 		expect(s.race).toBeNull();
 		expect(Object.keys(s.abilities)).toEqual([...ABILITIES]);
 		expect(s.abilities.str).toEqual({ base: null, damage: 0, penalty: 0, drain: 0 });
-		expect(Object.values(s.identity).every((v) => v === '')).toBe(true);
+		expect(s.identity).toEqual({
+			player: '',
+			deity: '',
+			homeland: '',
+			gender: '',
+			hair: '',
+			eyes: '',
+			alignment: null,
+			age: null,
+			height: null,
+			weight: null
+		});
 		expect(s.legacy).toEqual({});
 	});
 });
@@ -37,7 +48,7 @@ describe('readSheet', () => {
 	it('a current sheet round-trips exactly', () => {
 		const s = blankSheet();
 		s.name = 'Harsko';
-		s.identity.alignment = 'CN';
+		s.identity = { ...s.identity, alignment: 'cn', age: 23, height: 70, weight: 180, deity: 'x' };
 		s.race = 'half-orc';
 		s.raceAbility = 'str';
 		s.abilities.str = { base: 17, damage: 1, penalty: 2, drain: 3 };
@@ -84,7 +95,7 @@ describe('readSheet', () => {
 			legacy: []
 		});
 		expect(s.name).toBe('7');
-		expect(s.identity.alignment).toBe('');
+		expect(s.identity).toEqual(blankIdentity());
 		expect(s.race).toBeNull();
 		expect(s.raceAbility).toBeNull();
 		expect(s.abilities.str).toEqual({ base: 16, damage: 0, penalty: 0, drain: 2 });
@@ -116,8 +127,8 @@ describe('readSheet', () => {
 		expect(s.schema).toBe(2);
 		expect(s.name).toBe('Harsko');
 		expect(s.race).toBe('half-orc');
-		expect(s.identity.alignment).toBe('CN');
-		expect(s.identity.age).toBe('23');
+		expect(s.identity.alignment).toBe('cn');
+		expect(s.identity.age).toBe(23);
 		expect(s.abilities.str.base).toBe(17);
 		expect(s.abilities.dex.base).toBe(14);
 		expect(s.abilities.con.base).toBeNull();
@@ -127,6 +138,42 @@ describe('readSheet', () => {
 			abilities: { con: '', tempStr: '21', int: 'ten' },
 			skills: { climb: { ranks: '5' } }
 		});
+	});
+
+	it('reads identity the way people write it', () => {
+		const s = readSheet({
+			alignment: 'true neutral',
+			age: '120 years',
+			height: `4' 2"`,
+			weight: '151 lbs.',
+			deity: 'The Forge',
+			gender: 'female'
+		});
+		expect(s.identity).toMatchObject({
+			alignment: 'n',
+			age: 120,
+			height: 50,
+			weight: 151,
+			deity: 'The Forge',
+			gender: 'female'
+		});
+		expect(s.legacy).toEqual({});
+	});
+
+	it('keeps identity values it cannot read, as entered', () => {
+		const s = readSheet({ alignment: 'Mostly good', age: 'ancient', height: '180 cm', weight: '' });
+		expect(s.identity).toMatchObject({ alignment: null, age: null, height: null, weight: null });
+		expect(s.legacy).toEqual({ alignment: 'Mostly good', age: 'ancient', height: '180 cm' });
+	});
+
+	it('a current sheet with unreadable identity keeps it in legacy too', () => {
+		const s = readSheet({
+			schema: 2,
+			identity: { alignment: 'CN', age: -3, height: null, weight: 'heavy' },
+			legacy: { gear: 'rope' }
+		});
+		expect(s.identity).toMatchObject({ alignment: 'cn', age: null, height: null, weight: null });
+		expect(s.legacy).toEqual({ age: -3, weight: 'heavy', gear: 'rope' });
 	});
 
 	it('keeps an unrecognised race as entered', () => {

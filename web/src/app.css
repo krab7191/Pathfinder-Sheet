@@ -1,0 +1,260 @@
+/*
+ * The look: parchment and ink by day, leather and lamplight by night.
+ * Plain CSS, no frameworks. Every text colour pairing meets WCAG 2.2 AA
+ * (most reach AAA); the e2e suite checks contrast with axe on every page.
+ *
+ * Heading font: Cinzel, SIL Open Font License 1.1 (static/fonts/Cinzel-OFL.txt).
+ */
+
+@font-face {
+	font-family: 'Cinzel';
+	src: url('/fonts/cinzel-v1.woff2') format('woff2');
+	font-weight: 400 900;
+	font-style: normal;
+	font-display: swap;
+}
+
+:root {
+	color-scheme: light dark;
+
+	--bg: #efe3c8;
+	--bg-edge: #ddc9a0;
+	--panel: #f7efdc;
+	--field: #fffaf0;
+	--ink: #2a1d12;
+	--ink-soft: #5a4632;
+	--accent: #7b1e1e;
+	--accent-ink: #fbf3e2;
+	--rule: #9c7a3c;
+	--rule-soft: #cdb27a;
+	--shadow: 0 1px 2px rgb(60 40 10 / 0.15), 0 4px 14px rgb(60 40 10 / 0.12);
+
+	--serif: 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif;
+	--display: 'Cinzel', 'Trajan Pro', var(--serif);
+	--radius: 0.4rem;
+}
+
+@media (prefers-color-scheme: dark) {
+	:root {
+		--bg: #17120d;
+		--bg-edge: #0d0a07;
+		--panel: #221a13;
+		--field: #120e0a;
+		--ink: #eddcbc;
+		--ink-soft: #c8b38d;
+		--accent: #e3a857;
+		--accent-ink: #1a120a;
+		--rule: #a8843f;
+		--rule-soft: #5c4a2a;
+		--shadow: 0 1px 2px rgb(0 0 0 / 0.5), 0 6px 18px rgb(0 0 0 / 0.45);
+	}
+}
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+
+html {
+	background: var(--bg-edge);
+}
+
+body {
+	margin: 0;
+	min-height: 100vh;
+	color: var(--ink);
+	font-family: var(--serif);
+	font-size: 1.0625rem;
+	line-height: 1.5;
+	/* Aged page: lighter in the middle, darker at the edges. */
+	background: radial-gradient(ellipse at 50% 0, var(--bg) 40%, var(--bg-edge) 100%);
+}
+
+main {
+	max-width: 64rem;
+	margin: 0 auto;
+	padding: 1.25rem clamp(0.75rem, 3vw, 2rem) 3rem;
+}
+
+/* ---- Type ---------------------------------------------------------------- */
+
+h1,
+h2,
+h3 {
+	font-family: var(--display);
+	font-weight: 700;
+	letter-spacing: 0.04em;
+	line-height: 1.2;
+	color: var(--ink);
+}
+
+h1 {
+	font-size: clamp(1.75rem, 4vw, 2.5rem);
+	margin: 0.5rem 0 0.75rem;
+}
+
+h2 {
+	font-size: 1.15rem;
+	text-transform: uppercase;
+	letter-spacing: 0.12em;
+	margin: 0 0 0.75rem;
+	padding-bottom: 0.35rem;
+	border-bottom: 1px solid var(--rule);
+}
+
+a {
+	color: var(--accent);
+	text-underline-offset: 0.15em;
+}
+
+a:hover {
+	text-decoration-thickness: 2px;
+}
+
+:focus-visible {
+	outline: 3px solid var(--accent);
+	outline-offset: 2px;
+}
+
+/* ---- Panels: each section of a page is a framed block, like a printed sheet -- */
+
+main section {
+	background: var(--panel);
+	border: 1px solid var(--rule);
+	border-radius: var(--radius);
+	box-shadow:
+		var(--shadow),
+		inset 0 0 0 3px var(--panel),
+		inset 0 0 0 4px var(--rule-soft);
+	padding: 1rem clamp(0.75rem, 2.5vw, 1.25rem) 1.1rem;
+	margin-block: 1rem;
+}
+
+/* ---- Forms ----------------------------------------------------------------- */
+
+label {
+	color: var(--ink-soft);
+	font-size: 0.9rem;
+	font-weight: 600;
+}
+
+input,
+select,
+textarea {
+	font: inherit;
+	font-size: 1rem;
+	font-weight: 400;
+	color: var(--ink);
+	background: var(--field);
+	border: 1px solid var(--rule);
+	border-radius: 0.25rem;
+	padding: 0.35rem 0.5rem;
+	min-height: 2.25rem;
+}
+
+textarea {
+	width: 100%;
+	resize: vertical;
+}
+
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 0;
+	border-color: var(--accent);
+}
+
+button {
+	font-family: var(--display);
+	font-size: 0.85rem;
+	font-weight: 700;
+	letter-spacing: 0.06em;
+	color: var(--accent);
+	background: transparent;
+	border: 1px solid var(--accent);
+	border-radius: 0.25rem;
+	padding: 0.45rem 0.9rem;
+	min-height: 2.25rem;
+	cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+button:disabled {
+	opacity: 0.6;
+	cursor: not-allowed;
+}
+
+/* The main action on a page. */
+button.primary {
+	color: var(--accent-ink);
+	background: var(--accent);
+}
+
+button.primary:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--accent) 88%, var(--ink));
+}
+
+fieldset {
+	border: 1px solid var(--rule-soft);
+	border-radius: var(--radius);
+	padding: 0.5rem 0.75rem 0.75rem;
+}
+
+legend {
+	font-family: var(--display);
+	font-weight: 700;
+	padding: 0 0.3rem;
+}
+
+summary {
+	cursor: pointer;
+	font-weight: 600;
+	color: var(--ink-soft);
+	margin-top: 0.75rem;
+}
+
+/* ---- Tables ---------------------------------------------------------------- */
+
+table {
+	border-collapse: collapse;
+}
+
+th,
+td {
+	padding: 0.35rem 0.75rem 0.35rem 0;
+	text-align: left;
+	vertical-align: middle;
+}
+
+thead th {
+	font-family: var(--display);
+	font-size: 0.75rem;
+	letter-spacing: 0.1em;
+	text-transform: uppercase;
+	color: var(--ink-soft);
+	border-bottom: 1px solid var(--rule);
+}
+
+tbody tr + tr th,
+tbody tr + tr td {
+	border-top: 1px dashed var(--rule-soft);
+}
+
+/* ---- Messages -------------------------------------------------------------- */
+
+[role='alert'] {
+	color: var(--accent);
+	font-weight: 700;
+}
+
+pre {
+	background: var(--field);
+	border: 1px solid var(--rule-soft);
+	border-radius: 0.25rem;
+	padding: 0.75rem;
+}

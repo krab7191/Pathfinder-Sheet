@@ -121,6 +121,8 @@ Source: owner's requirement 2026-12-15 (D27): tight Pathfinder 1e rules, nothing
 | RULES-12 | Rules data and text are Open Game Content only; OGL 1.0a and Section 15 shipped; no Product Identity | D27 | n/a | n/a | ⬜ |
 | RULES-13 | Old free-text sheets and old-site imports migrate into inputs where they map; nothing is dropped | D27, DATA-3 | `readSheet` in `rules/sheet.ts` | `sheet.spec.ts` | 🚧 name, identity, race and ability scores map; everything else kept and shown under "From your old sheet" |
 | RULES-14 | All official Paizo Pathfinder 1e content, Core Rulebook first, then the other official books (APG, UM, UC, ACG, ARG, …); no third-party content. Every item tagged with its source book; each character chooses which books its table allows | UR 2026-12-15 | n/a | n/a | ⬜ |
+| RULES-15 | Identity fields are validated by the rules, with helper text and the source beside each: alignment is one of the nine; age is a whole number ≥ 0, checked against Tables 7-1/7-2 for the race, and aging (cumulative, never below 1) is applied to ability scores; height and weight checked against Table 7-3 for the race and the row the gender names, and can be rolled; impossible entries are refused and explained, unusual ones are flagged; unreadable old values are kept | UR 2026-12-15, D27 | `rules/vitals.ts`, `rules/identity.ts`, `SheetEditor.svelte` | `vitals.spec.ts`, `identity.spec.ts`, `abilities.spec.ts` (aging), `SheetEditor.svelte.spec.ts`, e2e | ✅ (deity list: D29) |
+| RULES-16 | Verified rules extracts are cached in `docs/rules/` (source, page, date) and read before any new lookup | UR 2026-12-15 | `docs/rules/` | n/a | ✅ |
 
 ## User experience (UX) and features (FEAT)
 

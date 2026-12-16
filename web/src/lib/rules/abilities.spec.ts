@@ -196,6 +196,51 @@ describe('deriveAbility', () => {
 		expect(r.modifier?.value).toBe(0);
 	});
 
+	describe('aging (Core Rulebook pg. 168, Table 7-2)', () => {
+		const aged = (age: number | null, base = 14, race: Sheet['race'] = 'human') =>
+			sheetWith((s) => {
+				s.race = race;
+				s.raceAbility = race === 'human' ? 'cha' : null;
+				s.identity.age = age;
+				for (const a of ['str', 'dex', 'con', 'int', 'wis', 'cha'] as const)
+					s.abilities[a].base = base;
+			});
+
+		it('adults are unchanged; no race or no age means no aging', () => {
+			expect(deriveAbility(aged(30), 'str').score?.value).toBe(14);
+			expect(deriveAbility(aged(null), 'str').score?.value).toBe(14);
+			expect(deriveAbility(aged(80, 14, null), 'str').score?.value).toBe(14);
+		});
+
+		it('physical scores fall and mental scores rise, cumulatively', () => {
+			const old = aged(60);
+			expect(deriveAbility(old, 'str').score).toEqual({
+				value: 11,
+				parts: [
+					{ label: 'Base score', value: 14, applied: true },
+					{ label: 'Old (age 60)', value: -3, applied: true }
+				]
+			});
+			expect(deriveAbility(old, 'wis').score?.value).toBe(16);
+			// Human +2 Cha, then aging.
+			expect(deriveAbility(old, 'cha').score?.value).toBe(18);
+			expect(deriveAbility(aged(70), 'dex').score?.value).toBe(8);
+			expect(deriveAbility(aged(35), 'con').score?.value).toBe(13);
+		});
+
+		it('never takes a score below 1', () => {
+			const s = aged(300, 4, 'dwarf');
+			expect(deriveAbility(s, 'str').score?.value).toBe(1);
+			expect(deriveAbility(s, 'str').score?.parts.at(-1)).toEqual({
+				label: 'Venerable (age 300)',
+				value: -3,
+				applied: true
+			});
+			const weakest = aged(300, 1, 'dwarf');
+			expect(deriveAbility(weakest, 'str').score?.value).toBe(1);
+		});
+	});
+
 	describe('damage and penalties (Core Rulebook pg. 555)', () => {
 		const withLoss = (damage: number, penalty: number, base = 14, ability: 'str' | 'con' = 'str') =>
 			deriveAbility(

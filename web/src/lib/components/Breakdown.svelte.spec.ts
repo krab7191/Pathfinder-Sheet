@@ -33,6 +33,9 @@ describe('Breakdown.svelte', () => {
 		await button.click();
 		await expect.element(panel).toBeVisible();
 		await expect.element(panel.getByRole('rowheader', { name: 'Base score' })).toBeVisible();
+		// The starting value as is; adjustments signed, as the book writes them.
+		await expect.element(panel.getByRole('cell', { name: '14', exact: true })).toBeVisible();
+		await expect.element(panel.getByRole('cell', { name: '+4', exact: true })).toBeVisible();
 		await expect
 			.element(
 				panel.getByText("Not counted: Doesn't stack: only the highest enhancement bonus applies.")

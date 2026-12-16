@@ -8,6 +8,7 @@
 import { combine, type Applied, type Ignored } from './stacking';
 import { RACES } from './races';
 import { ABILITY_NAMES, type Ability, type Sheet } from './sheet';
+import { AGE_CATEGORY_NAMES, ageCategory, agingAdjustment } from './vitals';
 
 export const ABILITY_RULES_URL =
 	'https://aonprd.com/Rules.aspx?Name=Ability%20Score%20Damage,%20Penalty,%20and%20Drain&Category=Special%20Abilities';
@@ -61,6 +62,22 @@ function racial(sheet: Sheet, ability: Ability): Part | null {
 	return null;
 }
 
+const sum = (parts: Part[]) => parts.filter((p) => p.applied).reduce((t, p) => t + p.value, 0);
+
+/**
+ * Table 7-2 (Core Rulebook pg. 168): physical scores fall and mental scores rise
+ * with age, cumulatively, but aging never takes a score below 1.
+ */
+function agingPart(sheet: Sheet, ability: Ability, before: number): Part | null {
+	const { age } = sheet.identity;
+	if (!sheet.race || age === null) return null;
+	const category = ageCategory(sheet.race, age);
+	const change = agingAdjustment(category, ability);
+	if (change === 0) return null;
+	const value = Math.max(change, Math.min(0, 1 - before));
+	return { label: `${AGE_CATEGORY_NAMES[category]} (age ${age})`, value, applied: true };
+}
+
 export function deriveAbility(sheet: Sheet, ability: Ability): AbilityResult {
 	const input = sheet.abilities[ability];
 	if (input.base === null) return { ability, score: null, modifier: null, state: 'normal' };
@@ -78,9 +95,11 @@ export function deriveAbility(sheet: Sheet, ability: Ability): AbilityResult {
 			)
 	);
 	parts.push(...effects.parts.map(fromStacking));
+	const aging = agingPart(sheet, ability, sum(parts));
+	if (aging) parts.push(aging);
 	// Drain "actually reduces the relevant ability score".
 	if (input.drain) parts.push({ label: 'Ability drain', value: -input.drain, applied: true });
-	const scoreValue = parts.filter((p) => p.applied).reduce((sum, p) => sum + p.value, 0);
+	const scoreValue = sum(parts);
 	const score: Derived = { value: scoreValue, parts };
 
 	// Damage "does not actually reduce an ability"; "For every 2 points of damage

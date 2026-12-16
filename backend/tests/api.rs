@@ -662,3 +662,22 @@ async fn a_successful_sign_in_resets_the_count(pool: PgPool) {
         StatusCode::SEE_OTHER
     );
 }
+
+#[sqlx::test]
+async fn fonts_are_public_and_cached_everything_else_needs_a_session(pool: PgPool) {
+    let app = app(pool).await;
+    // The sign-in page uses the fonts, so they load without a session…
+    let res = app.get("/fonts/test-v1.woff2", None).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(
+        res.headers()[header::CACHE_CONTROL],
+        "public, max-age=31536000, immutable"
+    );
+    assert_eq!(body(res).await, "wOF2");
+    // …but no other file does, and nothing else is cached.
+    let res = app.get("/app.js", None).await;
+    assert_eq!(res.status(), StatusCode::SEE_OTHER);
+    assert_eq!(res.headers()[header::CACHE_CONTROL], "no-store");
+    let res = app.get("/fonts/missing.woff2", None).await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+}

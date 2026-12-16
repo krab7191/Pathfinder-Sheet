@@ -41,6 +41,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/version", get(version))
         .route("/login", get(login_form).post(login_submit))
         .route("/logout", post(logout))
+        // Fonts are public so the sign-in page can use them too.
+        .nest_service("/fonts", ServeDir::new(static_dir.join("fonts")))
         .merge(protected)
         .layer(middleware::from_fn(same_origin))
         .layer(middleware::from_fn_with_state(

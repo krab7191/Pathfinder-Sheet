@@ -8,6 +8,14 @@
  */
 import { BONUS_TYPES, type BonusType } from './stacking';
 import { isRaceId, raceFromText, type RaceId } from './races';
+import {
+	alignmentFromText,
+	isAlignmentId,
+	parseAge,
+	parseHeight,
+	parseWeight,
+	type AlignmentId
+} from './vitals';
 
 export const ABILITIES = ['str', 'dex', 'con', 'int', 'wis', 'cha'] as const;
 export type Ability = (typeof ABILITIES)[number];
@@ -49,24 +57,25 @@ export type Effect = {
 	modifiers: EffectModifier[];
 };
 
-export const IDENTITY_FIELDS = [
-	'player',
-	'alignment',
-	'deity',
-	'homeland',
-	'gender',
-	'age',
-	'height',
-	'weight',
-	'hair',
-	'eyes'
-] as const;
-export type IdentityField = (typeof IDENTITY_FIELDS)[number];
+/** Identity details that are free text: nothing in the rules depends on them. */
+export const TEXT_FIELDS = ['player', 'deity', 'homeland', 'gender', 'hair', 'eyes'] as const;
+export type TextField = (typeof TEXT_FIELDS)[number];
+
+/** Who the character is. `null` means not set yet. */
+export type Identity = Record<TextField, string> & {
+	alignment: AlignmentId | null;
+	/** Whole years. */
+	age: number | null;
+	/** Inches. */
+	height: number | null;
+	/** Pounds. */
+	weight: number | null;
+};
 
 export type Sheet = {
 	schema: 2;
 	name: string;
-	identity: Record<IdentityField, string>;
+	identity: Identity;
 	race: RaceId | null;
 	/** For races with "+2 to One Ability Score". */
 	raceAbility: Ability | null;
@@ -83,11 +92,26 @@ export function blankAbility(): AbilityInput {
 	return { base: null, damage: 0, penalty: 0, drain: 0 };
 }
 
+export function blankIdentity(): Identity {
+	return {
+		player: '',
+		deity: '',
+		homeland: '',
+		gender: '',
+		hair: '',
+		eyes: '',
+		alignment: null,
+		age: null,
+		height: null,
+		weight: null
+	};
+}
+
 export function blankSheet(): Sheet {
 	return {
 		schema: SCHEMA,
 		name: '',
-		identity: Object.fromEntries(IDENTITY_FIELDS.map((f) => [f, ''])) as Sheet['identity'],
+		identity: blankIdentity(),
 		race: null,
 		raceAbility: null,
 		abilities: Object.fromEntries(ABILITIES.map((a) => [a, blankAbility()])) as Sheet['abilities'],
@@ -113,6 +137,33 @@ export function wholeNumber(x: unknown): number | null {
 }
 
 const points = (x: unknown) => Math.max(0, wholeNumber(x) ?? 0);
+
+const READERS = {
+	alignment: (x: unknown) => (isAlignmentId(x) ? x : alignmentFromText(x)),
+	age: parseAge,
+	height: parseHeight,
+	weight: parseWeight
+} as const;
+type CheckedField = keyof typeof READERS;
+const CHECKED_FIELDS = Object.keys(READERS) as CheckedField[];
+
+/**
+ * Identity from any source. A value that can't be read (an age of "ancient",
+ * a height in cm) is not dropped: it's returned in `unread` for `legacy`.
+ */
+function readIdentity(src: Obj): { identity: Identity; unread: Obj } {
+	const identity = blankIdentity();
+	const unread: Obj = {};
+	for (const f of TEXT_FIELDS) identity[f] = text(src[f]);
+	for (const f of CHECKED_FIELDS) {
+		const raw = src[f];
+		const value = READERS[f](raw);
+		(identity as Record<CheckedField, unknown>)[f] = value;
+		if (value === null && raw !== null && raw !== undefined && text(raw).trim() !== '')
+			unread[f] = raw;
+	}
+	return { identity, unread };
+}
 
 function readAbility(x: unknown): AbilityInput {
 	if (!isObj(x)) return blankAbility();
@@ -155,15 +206,15 @@ function readEffect(x: unknown, i: number): Effect | null {
 function readCurrent(d: Obj): Sheet {
 	const s = blankSheet();
 	s.name = text(d.name);
-	const identity = isObj(d.identity) ? d.identity : {};
-	for (const f of IDENTITY_FIELDS) s.identity[f] = text(identity[f]);
+	const { identity, unread } = readIdentity(isObj(d.identity) ? d.identity : {});
+	s.identity = identity;
 	s.race = isRaceId(d.race) ? d.race : null;
 	s.raceAbility = isAbility(d.raceAbility) ? d.raceAbility : null;
 	const abilities = isObj(d.abilities) ? d.abilities : {};
 	for (const a of ABILITIES) s.abilities[a] = readAbility(abilities[a]);
 	s.effects = (Array.isArray(d.effects) ? d.effects : []).flatMap((e, i) => readEffect(e, i) ?? []);
 	s.notes = text(d.notes);
-	s.legacy = isObj(d.legacy) ? d.legacy : {};
+	s.legacy = { ...unread, ...(isObj(d.legacy) ? d.legacy : {}) };
 	return s;
 }
 
@@ -181,9 +232,10 @@ function readOld(d: Obj): Sheet {
 		return v;
 	};
 	s.name = text(take('name'));
-	for (const f of IDENTITY_FIELDS) {
-		if (f === 'player') continue;
-		s.identity[f] = text(take(f));
+	const { identity, unread } = readIdentity(d);
+	s.identity = { ...identity, player: '' };
+	for (const f of [...TEXT_FIELDS, ...CHECKED_FIELDS]) {
+		if (f !== 'player' && !(f in unread)) take(f);
 	}
 	const raceText = text(d.race);
 	const race = raceFromText(raceText);
