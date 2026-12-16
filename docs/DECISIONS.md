@@ -406,3 +406,20 @@ nobody has to flip to another tab.
 - Character data gets `"schema": 2`. Old free-text sheets (and imports from the
   old site) are migrated into inputs where they map cleanly; anything that
   doesn't is kept and shown as notes, never dropped (DATA-3).
+
+## D28 — Test once: `master` reuses a passing PR run for identical code (2026-12-15)
+CI used to run every check twice per change: on the pull request, then again on
+the merge commit. On `master`, the first job ("Already tested?") now looks up the
+pull request the commit came from. If that PR's head has the **same git tree**
+(byte-identical files) and the CI workflow passed for it, lint, security, tests
+and e2e are skipped; the image is still built, smoke-tested, published and
+deployed from the merge commit. Otherwise everything runs as before.
+- Safe because the PR run tested the PR merged into its base; when the PR head's
+  tree equals the merge commit's tree, that is exactly the code that ships.
+- A PR that was behind `master` when merged has a different tree, so it gets the
+  full run. Turning on "Require branches to be up to date before merging" in the
+  ruleset makes the fast path the normal case.
+- `CI passed` accepts "skipped" for the test stages only when "Already tested?"
+  said so; the image stage must always succeed. Checked against the real history:
+  both merges so far would have taken the fast path.
+- Merge queues would also solve this, but need an organization-owned repo.
